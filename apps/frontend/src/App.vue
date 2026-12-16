@@ -1,17 +1,18 @@
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { api } from './api.js'
 
-const ITEMS_KEY = 'vue-todo:items'
 const THEME_KEY = 'vue-todo:dark'
-const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2))
-const load = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback } catch { return fallback } }
+const POLL_MS = 5000 // общий список для всех — обновляем раз в несколько секунд
 
-const todos   = ref(load(ITEMS_KEY, []))
+const todos   = ref([])
+const loading = ref(true)
+const error   = ref('')
 const newTodo = ref('')
 const filter  = ref('all')
 const editing = ref(null)
 const editText = ref('')
-const isDark  = ref(load(THEME_KEY, false))
+const isDark  = ref(loadTheme())
 
 const filters = [
   { key: 'all', label: 'Все' },
@@ -25,24 +26,84 @@ const filtered = computed(() => todos.value.filter(t =>
 const remaining = computed(() => todos.value.filter(t => !t.done).length)
 const doneCount = computed(() => todos.value.length - remaining.value)
 
-function addTodo() {
+function loadTheme() {
+  try { return JSON.parse(localStorage.getItem(THEME_KEY)) ?? false } catch { return false }
+}
+
+async function refresh() {
+  try {
+    todos.value = await api.list()
+    error.value = ''
+  } catch (e) {
+    error.value = `Не загрузить задачи: ${e.message}`
+  } finally {
+    loading.value = false
+  }
+}
+
+async function addTodo() {
   const text = newTodo.value.trim()
   if (!text) return
-  todos.value.unshift({ id: uid(), text, done: false })
-  newTodo.value = ''
+  try {
+    todos.value.unshift(await api.create(text))
+    newTodo.value = ''
+    error.value = ''
+  } catch (e) {
+    error.value = `Не добавить задачу: ${e.message}`
+  }
 }
-const toggle = (todo) => (todo.done = !todo.done)
-const remove = (todo) => (todos.value = todos.value.filter(t => t.id !== todo.id))
-const clearDone = () => (todos.value = todos.value.filter(t => !t.done))
-const startEdit = (todo) => { editing.value = todo.id; editText.value = todo.text }
-function save(todo) {
+
+async function toggle(todo) {
+  try {
+    todo.done = (await api.update(todo.id, { done: !todo.done })).done
+    error.value = ''
+  } catch (e) {
+    error.value = `Не обновить задачу: ${e.message}`
+  }
+}
+
+async function save(todo) {
   const text = editText.value.trim()
-  if (text) todo.text = text
   editing.value = null
+  if (!text || text === todo.text) return
+  try {
+    todo.text = (await api.update(todo.id, { text })).text
+    error.value = ''
+  } catch (e) {
+    error.value = `Не сохранить задачу: ${e.message}`
+  }
 }
+
+async function remove(todo) {
+  try {
+    await api.remove(todo.id)
+    todos.value = todos.value.filter(t => t.id !== todo.id)
+    error.value = ''
+  } catch (e) {
+    error.value = `Не удалить задачу: ${e.message}`
+  }
+}
+
+async function clearDone() {
+  try {
+    await api.clearDone()
+    todos.value = todos.value.filter(t => !t.done)
+    error.value = ''
+  } catch (e) {
+    error.value = `Не очистить выполненные: ${e.message}`
+  }
+}
+
+const startEdit = (todo) => { editing.value = todo.id; editText.value = todo.text }
 const toggleTheme = () => (isDark.value = !isDark.value)
 
-watch(todos, v => localStorage.setItem(ITEMS_KEY, JSON.stringify(v)), { deep: true })
+let pollTimer = null
+onMounted(() => {
+  refresh()
+  pollTimer = setInterval(refresh, POLL_MS)
+})
+onUnmounted(() => clearInterval(pollTimer))
+
 watch(isDark, v => {
   document.documentElement.classList.toggle('dark', v)
   localStorage.setItem(THEME_KEY, JSON.stringify(v))
@@ -60,6 +121,11 @@ watch(isDark, v => {
       </button>
     </header>
 
+    <!-- Ошибка API -->
+    <p v-if="error" class="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
+      {{ error }}
+    </p>
+
     <!-- Добавление -->
     <form @submit.prevent="addTodo" class="mb-4 flex gap-2">
       <input v-model="newTodo" autofocus
@@ -75,7 +141,11 @@ watch(isDark, v => {
     </form>
 
     <!-- Список -->
-    <ul class="space-y-2">
+    <p v-if="loading" class="rounded-xl bg-white px-4 py-8 text-center text-slate-400 dark:bg-slate-900">
+      Загрузка…
+    </p>
+
+    <ul v-else class="space-y-2">
       <li v-for="todo in filtered" :key="todo.id"
           class="group flex items-center gap-3 rounded-xl bg-white px-4 py-3 shadow-sm dark:bg-slate-900">
         <input type="checkbox" :checked="todo.done" @change="toggle(todo)"
@@ -99,7 +169,7 @@ watch(isDark, v => {
       </li>
     </ul>
 
-    <p v-if="!filtered.length" class="rounded-xl bg-white px-4 py-8 text-center text-slate-400 dark:bg-slate-900">
+    <p v-if="!loading && !filtered.length" class="rounded-xl bg-white px-4 py-8 text-center text-slate-400 dark:bg-slate-900">
       {{ todos.length ? 'Здесь ничего нет 🎉' : 'Список пуст — добавьте первую задачу' }}
     </p>
 

@@ -8,6 +8,12 @@ services:
       VIRTUAL_PORT: "3000"
       LETSENCRYPT_HOST: moonsoft.hopto.org
       LETSENCRYPT_EMAIL: admin@moonsoft.hopto.org
+      PORT: "3000"
+      DB_PATH: /data/todos.db
+      PUBLIC_DIR: /app/public
+    volumes:
+      # SQLite живёт в docker volume — данные переживают пересборку образа
+      - todo-data:/data
     expose:
       - "3000"
     networks:
@@ -16,3 +22,6 @@ services:
 networks:
   proxy:
     external: true
+
+volumes:
+  todo-data:

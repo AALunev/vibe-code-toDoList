@@ -1,52 +1,59 @@
-# Todo — список задач
+# Todo — список задач с серверной частью
 
-Минималистичное приложение «Список задач» на **Vue 3** (SFC), **Vite** и **Tailwind CSS v4**.
-Стандартный подход Vue: Single-File Components, Composition API, горячая замена модулей (HMR).
+Минималистичное приложение «Список задач»: задачи хранятся **в общей SQLite-базе**
+(без аутентификации — одна таблица на всех), доступны через REST API.
+
+- **Frontend:** Vue 3 (SFC, Composition API), Vite 6, Tailwind CSS 4 — `apps/frontend/`
+- **Backend:** Node.js + Express + встроенный SQLite (`node:sqlite`) — `apps/backend/`
 
 ## Возможности
 
 - ➕ **Добавление задач** — введите текст и нажмите «Добавить» (или Enter)
 - ✅ **Отметка о выполнении** — чекбокс переводит задачу в выполненные (зачёркивается)
-- ✏️ **Редактирование** — двойной клик по тексту задачи; Enter — сохранить, Esc — отменить
-- 🗑 **Удаление** — кнопка ✕ появляется при наведении на задачу
-- 🔍 **Фильтры** — «Все», «Активные», «Выполненные»
-- 🧹 **Очистка выполненных** — кнопка «Очистить выполненные»
-- 🌙 **Тёмная тема** — переключатель ☀️/🌙 в шапке
-- 💾 **Сохранение** — задачи и выбранная тема хранятся в `localStorage` (`vue-todo:items`, `vue-todo:dark`)
+- ✏️ **Редактирование** — двойной клик по тексту; Enter — сохранить, Esc — отменить
+- 🗑 **Удаление** — кнопка ✕ появляется при наведении
+- 🔍 **Фильтры** — «Все», «Активные», «Выполненные»; 🧹 «Очистить выполненные»
+- 🌙 **Тёмная тема** — переключатель ☀️/🌙 (хранится в `localStorage`)
+- 👥 **Общий список** — задачи в БД, интерфейс обновляется опросом API каждые 5 секунд
 
-## Технологии
+## API
 
-| Компонент    | Использование |
-|--------------|---------------|
-| Vue 3        | npm, Composition API (`ref`, `computed`, `watch`), SFC |
-| Vite 6       | dev-сервер с HMR, сборка |
-| Tailwind CSS 4 | плагин `@tailwindcss/vite`, тёмная тема через класс `dark` |
-| Хранение     | `localStorage` |
+| Метод   | Путь              | Тело             |
+|---------|-------------------|------------------|
+| GET     | `/api/todos`      | —                |
+| POST    | `/api/todos`      | `{ "text": "…" }`|
+| PATCH   | `/api/todos/:id`  | `{ "text"?, "done"? }` |
+| DELETE  | `/api/todos/:id`  | —                |
+| DELETE  | `/api/todos/done` | — (очистить выполненные) |
+| GET     | `/api/health`     | —                |
 
-## Запуск
+## Локальный запуск (без Docker, нативно)
+
+Требуется **Node.js ≥ 23.4** (для встроенного `node:sqlite`).
 
 ```bash
-npm install
-npm run dev        # dev-сервер с HMR: http://localhost:5173 (host: true — доступен и из LAN)
-npm run build      # продакшн-сборка в dist/
-npm run preview    # локальный просмотр сборки
+cd apps/backend  && npm install
+cd ../frontend   && npm install
+
+# два терминала из корня проекта:
+npm run dev:backend    # API на http://localhost:3001 (SQLite: apps/backend/data/todos.db)
+npm run dev:frontend   # сайт на http://localhost:5173, /api проксируется на backend
 ```
 
-Изменения в `src/` применяются мгновенно без перезагрузки страницы (HMR).
+SQLite-файл создаётся автоматически и добавлен в `.gitignore`.
+На сервере база живёт в docker-томе `todo-data:/data`.
 
 ## Деплой на сервер
 
 Проект работает через **docker compose** и выходит в интернет по адресу
 **https://moonsoft.hopto.org** (домен указывает на 193.162.143.87).
 
-Схема на сервере:
-
-- `/opt/nginx-proxy` — стек `nginxproxy/nginx-proxy` + `nginxproxy/acme-companion`
-  (реверс-прокси и выпуск/продление сертификата Let's Encrypt), слушает 80/443
-- `/opt/todolist` — приложение (контейнер `todolist`, nginx внутри слушает 3000)
-- обе части в общей внешней docker-сети `proxy`; маршрутизация через
-  переменные `VIRTUAL_HOST` / `VIRTUAL_PORT` / `LETSENCRYPT_HOST`
-- контейнеры с `restart: unless-stopped`, Docker в автозапуске — всё стартует вместе с сервером
+- Собирается **один образ** (multi-stage): внутри контейнера один Express слушает 3000 —
+  запросы `/api/*` обрабатывает backend, всё остальное раздаётся как собранный фронтенд (SPA).
+- SQLite подключена томом: `todo-data:/data` (`DB_PATH=/data/todos.db`) — данные переживают
+  пересборку образа.
+- `/opt/nginx-proxy` — реверс-прокси (`nginxproxy/nginx-proxy` + `acme-companion`, Let's Encrypt);
+  маршрутизация через `VIRTUAL_HOST` / `VIRTUAL_PORT` / `LETSENCRYPT_HOST` в общей сети `proxy`.
 
 Деплой с рабочей машины (из корня проекта):
 
@@ -54,23 +61,26 @@ npm run preview    # локальный просмотр сборки
 powershell -ExecutionPolicy Bypass -File deploy.ps1
 ```
 
-Скрипт загружает текущие исходники на сервер, пересобирает образ через
-docker compose и пересоздаёт контейнер. Сертификат обновляется автоматически.
-
-Конфиг прокси сохранён в репозитории: `deploy/nginx-proxy/docker-compose.yml`
-(на сервере — `/opt/nginx-proxy/docker-compose.yml`).
-
-> VPN-сервис x-ui на сервере остановлен и отключён в автозагрузке (освободил порт 443).
-> Вернуть: `systemctl enable --now x-ui` на сервере.
+Скрипт загружает исходники на сервер, пересобирает образ и пересоздаёт контейнер.
 
 ## Структура проекта
 
 ```
 .
-├── index.html          # точка входа, монтирует #app
-├── vite.config.js      # плагины vue + tailwindcss, host: true
-└── src/
-    ├── main.js         # создание приложения Vue
-    ├── App.vue         # всё приложение (разметка + логика)
-    └── style.css       # @import "tailwindcss" + вариант dark-темы
+├── apps/
+│   ├── backend/
+│   │   ├── package.json         # express; node:sqlite (встроенный)
+│   │   └── src/server.js        # REST API /api/*, SQLite, в проде — ещё и статика фронтенда
+│   └── frontend/
+│       ├── package.json         # vue, vite, tailwind
+│       ├── index.html
+│       ├── vite.config.js       # HMR + прокси /api → localhost:3001
+│       └── src/
+│           ├── main.js
+│           ├── api.js           # клиент REST API
+│           ├── App.vue          # всё приложение
+│           └── style.css
+├── Dockerfile                   # один образ: build фронтенда → runtime Express
+├── docker-compose.yml           # контейнер + том todo-data для SQLite
+└── deploy.ps1                   # деплой на сервер
 ```

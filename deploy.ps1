@@ -2,8 +2,8 @@
 # Запуск из корня проекта:  powershell -ExecutionPolicy Bypass -File deploy.ps1
 # Что делает:
 #   1. загружает текущие исходники с ПК на сервер в /opt/todolist
-#   2. собирает Docker-образ на сервере
-#   3. пересоздаёт контейнер (порт 3000, автоперезапуск, старт вместе с сервером)
+#   2. собирает ОДИН docker-образ на сервере (Express: /api + статика фронтенда)
+#   3. пересоздаёт контейнер (порт 3000, том todo-data для SQLite, автоперезапуск)
 
 $ErrorActionPreference = "Stop"
 
@@ -32,18 +32,18 @@ function Copy-ToServer {
 
 Write-Host "== 1. Загрузка исходников с $ProjectRoot =="
 Invoke-Remote "mkdir -p $REMOTE_DIR"
+# Убираем старую структуру (одноуровневый фронтенд + nginx.conf) с прошлого деплоя
+Invoke-Remote "cd $REMOTE_DIR && rm -rf src nginx.conf index.html vite.config.js package-lock.json"
 
 $files = @(
-    "index.html", "package.json", "package-lock.json",
-    "vite.config.js", "Dockerfile", "nginx.conf", ".dockerignore",
-    "docker-compose.yml"
+    "package.json", "Dockerfile", ".dockerignore", "docker-compose.yml"
 ) | ForEach-Object { Join-Path $ProjectRoot $_ }
 
 foreach ($f in $files) {
     if (-not (Test-Path $f)) { throw "Нет файла: $f" }
 }
 Copy-ToServer $files
-Copy-ToServer @( (Join-Path $ProjectRoot "src") )
+Copy-ToServer @( (Join-Path $ProjectRoot "apps") )
 Write-Host "  Исходники загружены."
 
 Write-Host "== 2. Сборка образа и запуск на сервере (docker compose) =="
@@ -52,7 +52,8 @@ Invoke-Remote "cd $REMOTE_DIR && docker compose up -d --build"
 Invoke-Remote "systemctl enable docker >/dev/null 2>&1 || true"
 
 Write-Host "== 3. Проверка =="
-Invoke-Remote "sleep 2 && curl -s -o /dev/null -w 'HTTP %{http_code}\n' -H 'Host: $DOMAIN' http://localhost/"
+Invoke-Remote "sleep 2 && curl -s -o /dev/null -w 'HTTP %{http_code} /\n' -H 'Host: $DOMAIN' http://localhost/"
+Invoke-Remote "curl -s -H 'Host: $DOMAIN' http://localhost/api/health"
 Invoke-Remote "docker ps --filter name=$APP_NAME --format '{{.Names}}: {{.Status}}'"
 
 Write-Host ""
