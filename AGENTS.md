@@ -50,11 +50,17 @@
 ⚠️ Docker локально **не запускаем**. Два терминала из корня проекта:
 
 ```bash
-npm install            # в каждом приложении: cd apps/backend && npm install; cd ../frontend && npm install
+# зависимости ставятся ОТДЕЛЬНО в каждом приложении (в корневом package.json их нет):
+cd apps/backend  && npm install
+cd ../frontend   && npm install
+
+# дальше — два терминала из корня проекта:
 npm run dev:backend    # Express + SQLite на http://localhost:3001 (node --watch)
 npm run dev:frontend   # Vite с HMR на http://localhost:5173, проксирует /api → :3001
 npm run build          # продакшн-сборка фронтенда → apps/frontend/dist
 ```
+
+Прокси `/api` в dev-режиме работает только когда запущен backend (порт 3001).
 
 - БД локально: `apps/backend/data/todos.db` (создаётся автоматически; в `.gitignore`,
   как и `*.db*`, `apps/backend/data/`, `.env`). На бою — docker-том.
@@ -75,6 +81,10 @@ powershell -ExecutionPolicy Bypass -File deploy.ps1
 `/api/health`. После деплоя проверь:
 `curl -s -o /dev/null -w "%{http_code}" https://moonsoft.hopto.org/` → ожидается `200`.
 
+⚠️ `deploy.ps1` должен храниться в кодировке **UTF-8 с BOM** — PowerShell 5.1 читает `.ps1` без BOM
+как ANSI и ломается на кириллице. Если файл перезаписали без BOM, перекондируйте:
+`powershell -NoProfile -Command '$c = Get-Content -Raw -Encoding UTF8 deploy.ps1; [System.IO.File]::WriteAllText((Resolve-Path deploy.ps1).Path, $c, (New-Object System.Text.UTF8Encoding $true))'`
+
 Ручное управление на сервере:
 
 ```bash
@@ -86,6 +96,14 @@ docker logs nginx-proxy          # логи прокси
 docker logs acme-companion       # логи сертификата (Let's Encrypt)
 cd /opt/nginx-proxy && docker compose up -d   # прокси-стек
 ```
+
+## Текущее состояние
+
+- **Прод развёрнут и проверен** (деплой 16.12.2026, коммит `0a03f4e` в `origin/main`):
+  https://moonsoft.hopto.org → 200, HTTP→HTTPS 301; полный CRUD через публичный API (`/api/todos`)
+  работает; UTF-8 (кириллица/中文/эмодзи) в БД побайтоно сверен; том `todolist_todo-data` смонтирован в `/data`.
+- Контейнер на бою: `todolist` (образ `todolist-todolist`), внутри — Express на 3000 (`/api` + статика).
+- Задачи из старого `localStorage` (`vue-todo:items`) в БД не мигрировались — список начался с пустого.
 
 ## Важные нюансы
 
