@@ -1,6 +1,7 @@
 # Todo — список задач
 
-Минималистичное приложение «Список задач» на **Vue 3** и **Tailwind CSS** в одном HTML-файле. Без сборки, без зависимостей — открывается прямо в браузере.
+Минималистичное приложение «Список задач» на **Vue 3** (SFC), **Vite** и **Tailwind CSS v4**.
+Стандартный подход Vue: Single-File Components, Composition API, горячая замена модулей (HMR).
 
 ## Возможности
 
@@ -11,30 +12,36 @@
 - 🔍 **Фильтры** — «Все», «Активные», «Выполненные»
 - 🧹 **Очистка выполненных** — кнопка «Очистить выполненные»
 - 🌙 **Тёмная тема** — переключатель ☀️/🌙 в шапке
-- 💾 **Сохранение** — задачи и выбранная тема хранятся в `localStorage` и переживают перезагрузку страницы
+- 💾 **Сохранение** — задачи и выбранная тема хранятся в `localStorage` (`vue-todo:items`, `vue-todo:dark`)
 
 ## Технологии
 
-| Компонент  | Использование |
-|------------|---------------|
-| Vue 3      | CDN, Composition API (`ref`, `computed`, `watch`) |
-| Tailwind CSS | CDN (`cdn.tailwindcss.com`), тёмная тема через класс `dark` |
-| Хранение   | `localStorage` (ключи `vue-todo:items`, `vue-todo:dark`) |
+| Компонент    | Использование |
+|--------------|---------------|
+| Vue 3        | npm, Composition API (`ref`, `computed`, `watch`), SFC |
+| Vite 6       | dev-сервер с HMR, сборка |
+| Tailwind CSS 4 | плагин `@tailwindcss/vite`, тёмная тема через класс `dark` |
+| Хранение     | `localStorage` |
 
 ## Запуск
 
-1. Откройте `index.html` в браузере — всё работает сразу (нужен доступ в интернет для загрузки Vue и Tailwind с CDN).
+```bash
+npm install
+npm run dev        # dev-сервер с HMR: http://localhost:5173 (host: true — доступен и из LAN)
+npm run build      # продакшн-сборка в dist/
+npm run preview    # локальный просмотр сборки
+```
 
-   ```bash
-   # или через простой локальный сервер
-   python -m http.server 8000
-   # затем откройте http://localhost:8000
-   ```
+Изменения в `src/` применяются мгновенно без перезагрузки страницы (HMR).
 
 ## Структура проекта
 
 ```
 .
-├── index.html   # всё приложение: разметка + логика Vue
-└── README.md
+├── index.html          # точка входа, монтирует #app
+├── vite.config.js      # плагины vue + tailwindcss, host: true
+└── src/
+    ├── main.js         # создание приложения Vue
+    ├── App.vue         # всё приложение (разметка + логика)
+    └── style.css       # @import "tailwindcss" + вариант dark-темы
 ```

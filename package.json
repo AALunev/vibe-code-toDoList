@@ -1,14 +1,27 @@
 {
   "name": "vibe-code-todolist",
-  "version": "1.0.0",
-  "description": "Todo-приложение на Vue 3 + Tailwind CSS с простым HTTP-сервером",
-  "main": "server.js",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Todo-приложение на Vue 3 (SFC + Vite, HMR)",
   "scripts": {
-    "start": "node server.js"
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "tailwindcss": "^4.3.5",
+    "vite": "^6.0.7"
   },
   "keywords": [
     "todo",
     "vue",
+    "vite",
     "tailwind"
   ],
   "license": "MIT"
