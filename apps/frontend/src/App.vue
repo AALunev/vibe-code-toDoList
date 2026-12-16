@@ -1,10 +1,12 @@
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
-import { api } from './api.js'
+import { api, getToken, setToken, setOnUnauthorized } from './api.js'
+import AuthView from './AuthView.vue'
 
 const THEME_KEY = 'vue-todo:dark'
-const POLL_MS = 5000 // общий список для всех — обновляем раз в несколько секунд
+const POLL_MS = 5000 // список может обновляться на других устройствах — опрашиваем API
 
+const user    = ref(null) // { id, username } | null
 const todos   = ref([])
 const loading = ref(true)
 const error   = ref('')
@@ -29,6 +31,42 @@ const doneCount = computed(() => todos.value.length - remaining.value)
 function loadTheme() {
   try { return JSON.parse(localStorage.getItem(THEME_KEY)) ?? false } catch { return false }
 }
+
+// ---------- Сессия ----------
+let pollTimer = null
+
+function startPoll() {
+  stopPoll()
+  pollTimer = setInterval(refresh, POLL_MS)
+}
+function stopPoll() {
+  if (pollTimer) clearInterval(pollTimer)
+  pollTimer = null
+}
+
+function onAuthorized({ token, user: u }) {
+  setToken(token)
+  user.value = u
+  error.value = ''
+  refresh()
+  startPoll()
+}
+
+async function logout() {
+  try { await api.logout() } catch { /* сервер недоступен — разлогиниваемся локально */ }
+  setToken('')
+  user.value = null
+  todos.value = []
+  stopPoll()
+}
+
+// Истёкшая/невалидная сессия: 401 на запросе с токеном
+setOnUnauthorized(() => {
+  setToken('')
+  user.value = null
+  todos.value = []
+  stopPoll()
+})
 
 async function refresh() {
   try {
@@ -97,12 +135,19 @@ async function clearDone() {
 const startEdit = (todo) => { editing.value = todo.id; editText.value = todo.text }
 const toggleTheme = () => (isDark.value = !isDark.value)
 
-let pollTimer = null
-onMounted(() => {
-  refresh()
-  pollTimer = setInterval(refresh, POLL_MS)
+onMounted(async () => {
+  if (getToken()) {
+    try {
+      user.value = await api.me() // восстановление сессии после reload
+      refresh()
+      startPoll()
+    } catch {
+      setToken('') // токен невалиден/истёк
+    }
+  }
+  loading.value = false
 })
-onUnmounted(() => clearInterval(pollTimer))
+onUnmounted(() => stopPoll())
 
 watch(isDark, v => {
   document.documentElement.classList.toggle('dark', v)
@@ -111,14 +156,31 @@ watch(isDark, v => {
 </script>
 
 <template>
-  <div class="mx-auto max-w-xl px-4 py-10">
+  <!-- Экран входа / регистрации -->
+  <template v-if="!user">
+    <button @click="toggleTheme" title="Сменить тему"
+            class="fixed right-4 top-4 rounded-lg bg-white px-3 py-2 shadow-sm transition hover:shadow dark:bg-slate-900">
+      {{ isDark ? '🌙' : '☀️' }}
+    </button>
+    <AuthView @auth="onAuthorized" />
+  </template>
+
+  <!-- Список задач -->
+  <div v-else class="mx-auto max-w-xl px-4 py-10">
     <!-- Заголовок -->
-    <header class="mb-6 flex items-center justify-between">
+    <header class="mb-6 flex items-center justify-between gap-3">
       <h1 class="text-2xl font-semibold tracking-tight">Мои задачи</h1>
-      <button @click="toggleTheme" title="Сменить тему"
-              class="rounded-lg bg-white px-3 py-2 shadow-sm transition hover:shadow dark:bg-slate-900">
-        {{ isDark ? '🌙' : '☀️' }}
-      </button>
+      <div class="flex items-center gap-2">
+        <span class="text-sm text-slate-500">{{ user.username }}</span>
+        <button @click="logout" title="Выйти"
+                class="rounded-lg bg-white px-3 py-2 text-sm shadow-sm transition hover:text-red-600 dark:bg-slate-900">
+          Выйти
+        </button>
+        <button @click="toggleTheme" title="Сменить тему"
+                class="rounded-lg bg-white px-3 py-2 shadow-sm transition hover:shadow dark:bg-slate-900">
+          {{ isDark ? '🌙' : '☀️' }}
+        </button>
+      </div>
     </header>
 
     <!-- Ошибка API -->
