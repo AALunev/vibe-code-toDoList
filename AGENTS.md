@@ -2,15 +2,17 @@
 
 ## Кратко о проекте
 
-Минималистичное Todo-приложение **с серверной частью и общей БД** (без аутентификации —
-одна таблица задач на всех пользователей). Монорепозиторий:
+Минималистичное Todo-приложение **с серверной частью и аутентификацией**: регистрация/вход
+по логину+паролю, у каждого пользователя **свой** список задач (SQLite, Bearer-токены в заголовке
+`Authorization`). Монорепозиторий:
 
 - **`apps/frontend/`** — Vue 3 (SFC, Composition API) + Vite 6 + Tailwind CSS 4. Статический SPA.
 - **`apps/backend/`** — Node.js + Express 4 + **SQLite** (встроенный `node:sqlite`, без нативных
   зависимостей). REST API `/api/todos`. Требуется **Node ≥ 23.4** (локально стоит v26).
 
 **Функционал:**
-- задачи хранятся **в БД** (таблица `todos`: id, text, done, created_at) и доступны всем
+- регистрация / вход / выход; сессии в БД (TTL 30 дней), токен на фронте в `localStorage` (`vue-todo:token`)
+- задачи хранятся **в БД** (таблица `todos`: id, text, done, created_at, user_id) и персональны
 - добавление задач (Enter / кнопка), отметка о выполнении (чекбокс, зачёркивание)
 - редактирование по двойному клику (Enter — сохранить, Esc — отмена)
 - удаление задачи (кнопка ✕ при наведении), фильтры «Все / Активные / Выполненные»,
@@ -23,11 +25,18 @@
 | Метод    | Путь               | Тело            | Ответ            |
 |----------|--------------------|-----------------|------------------|
 | GET      | `/api/health`      | —               | `{ok:true}`      |
-| GET      | `/api/todos`       | —               | массив задач     |
-| POST     | `/api/todos`       | `{text}`        | 201, задача      |
-| PATCH    | `/api/todos/:id`   | `{text?, done?}`| задача           |
-| DELETE   | `/api/todos/:id`   | —               | 204              |
-| DELETE   | `/api/todos/done`  | —               | `{deleted:n}`    |
+| POST     | `/api/auth/register` | `{username, password}` | 201 `{token, user}`; 400/409 |
+| POST     | `/api/auth/login`  | `{username, password}` | 200 `{token, user}`; 401 |
+| POST     | `/api/auth/logout` | — (Bearer)      | 204              |
+| GET      | `/api/auth/me`     | — (Bearer)      | `{id, username}` |
+| GET      | `/api/todos`       | — (Bearer)      | массив своих задач; 401 без токена |
+| POST     | `/api/todos`       | `{text}` (Bearer) | 201, задача     |
+| PATCH    | `/api/todos/:id`   | `{text?, done?}` (Bearer) | задача; чужой id → 404 |
+| DELETE   | `/api/todos/:id`   | — (Bearer)      | 204              |
+| DELETE   | `/api/todos/done`  | — (Bearer)      | `{deleted:n}`    |
+
+Пароли — `crypto.scrypt` (без нативных зависимостей), username 3–32 символа `[a-zA-Z0-9_.-]`
+(case-insensitive unique), пароль ≥ 6 символов.
 
 ## Где запущен ( prod )
 
@@ -99,9 +108,12 @@ cd /opt/nginx-proxy && docker compose up -d   # прокси-стек
 
 ## Текущее состояние
 
-- **Прод развёрнут и проверен** (деплой 16.12.2026, коммит `0a03f4e` в `origin/main`):
-  https://moonsoft.hopto.org → 200, HTTP→HTTPS 301; полный CRUD через публичный API (`/api/todos`)
-  работает; UTF-8 (кириллица/中文/эмодзи) в БД побайтоно сверен; том `todolist_todo-data` смонтирован в `/data`.
+- **Прод развёрнут и проверен** (деплой 16.12.2026, аутентификация, коммит `ace7bea`):
+  https://moonsoft.hopto.org → 200, HTTP→HTTPS 301; регистрация/вход работают; `/api/todos` без
+  токена → 401 (ожидаемо, публичного общего списка больше нет); UTF-8 (кириллица/中文/эмодзи)
+  сверен через публичный API; том `todolist_todo-data` смонтирован в `/data`.
+  Старые задачи без владельца (`user_id IS NULL`) удалены при деплое 16.12.2026 (решение: данные не важны).
+  ТЗ задачи: `tasks/001-user-auth.md`.
 - Контейнер на бою: `todolist` (образ `todolist-todolist`), внутри — Express на 3000 (`/api` + статика).
 - Задачи из старого `localStorage` (`vue-todo:items`) в БД не мигрировались — список начался с пустого.
 
