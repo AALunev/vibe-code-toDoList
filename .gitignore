@@ -1,3 +1,4 @@
 node_modules/
 dist/
-*.log.pi/mcp-adapter.json
+*.log
+.pi/mcp-adapter.json
