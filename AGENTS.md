@@ -8,7 +8,7 @@
 
 - **`apps/frontend/`** — Vue 3 (SFC, Composition API) + Vite 6 + Tailwind CSS 4. Статический SPA.
 - **`apps/backend/`** — Node.js + Express 4 + **SQLite** (встроенный `node:sqlite`, без нативных
-  зависимостей). REST API `/api/todos`. Требуется **Node ≥ 23.4** (локально стоит v26).
+  зависимостей). REST API `/api/auth/*` + `/api/todos`. Требуется **Node ≥ 23.4** (локально стоит v26).
 
 **Функционал:**
 - регистрация / вход / выход; сессии в БД (TTL 30 дней), токен на фронте в `localStorage` (`vue-todo:token`)
@@ -17,8 +17,9 @@
 - редактирование по двойному клику (Enter — сохранить, Esc — отмена)
 - удаление задачи (кнопка ✕ при наведении), фильтры «Все / Активные / Выполненные»,
   счётчик оставшихся, «Очистить выполненные»
-- список обновляется через опрос API каждые 5 секунд (multi-user)
-- тёмная тема (☀️/🌙) — единственное, что живёт в `localStorage` (`vue-todo:dark`)
+- список обновляется через опрос API каждые 5 секунд (несколько устройств у одного пользователя)
+- в `localStorage` живут: тёмная тема (`vue-todo:dark`) и токен сессии (`vue-todo:token`)
+- экран входа/регистрации (`AuthView.vue`) ↔ список задач; при 401 — разлогин и возврат на вход
 
 ## API (backend, порт 3001 локально / 3000 в docker)
 
@@ -121,6 +122,11 @@ cd /opt/nginx-proxy && docker compose up -d   # прокси-стек
 
 - **БД** — SQLite через встроенный `node:sqlite` (`DatabaseSync`). Ничего компилировать/ставить
   не нужно, но требуется Node ≥ 23.4 (локально v26, в образе `node:24-alpine`).
+- **Миграция при старте** (`server.js`): если у `todos` нет колонки `user_id` — `ALTER TABLE` +
+  `DELETE FROM todos WHERE user_id IS NULL` (идемпотентно, в транзакции). Таблицы `users`/`sessions`
+  создаются через `CREATE TABLE IF NOT EXISTS`.
+- **Сессии**: токен — `crypto.randomBytes(32)`, хранится в таблице `sessions` с `expires_at`
+  (+30 дней); пароли — `scrypt` (`salt:hash`), сравнение через `timingSafeEqual`.
 - **x-ui/xray (VPN) остановлен и отключён в автозагрузке** — освободил порт 443.
   Вернуть: `systemctl enable --now x-ui` на сервере (но тогда 443 снова займёт xray и сайт ляжет).
 - Email для Let's Encrypt — заглушка `admin@moonsoft.hopto.org` (`DEFAULT_EMAIL` в `/opt/nginx-proxy/docker-compose.yml`).
