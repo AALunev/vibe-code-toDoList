@@ -36,26 +36,32 @@ npm run preview    # локальный просмотр сборки
 
 ## Деплой на сервер
 
-Приложение собирается в Docker-образ (multi-stage: Node 20 → nginx) и слушает порт **3000**.
-Контейнер запускается с `--restart unless-stopped`, Docker включён в автозапуск —
-приложение стартует вместе с сервером.
+Проект работает через **docker compose** и выходит в интернет по адресу
+**https://moonsoft.hopto.org** (домен указывает на 193.162.143.87).
+
+Схема на сервере:
+
+- `/opt/nginx-proxy` — стек `nginxproxy/nginx-proxy` + `nginxproxy/acme-companion`
+  (реверс-прокси и выпуск/продление сертификата Let's Encrypt), слушает 80/443
+- `/opt/todolist` — приложение (контейнер `todolist`, nginx внутри слушает 3000)
+- обе части в общей внешней docker-сети `proxy`; маршрутизация через
+  переменные `VIRTUAL_HOST` / `VIRTUAL_PORT` / `LETSENCRYPT_HOST`
+- контейнеры с `restart: unless-stopped`, Docker в автозапуске — всё стартует вместе с сервером
+
+Деплой с рабочей машины (из корня проекта):
 
 ```powershell
-# с Windows (из корня проекта):
 powershell -ExecutionPolicy Bypass -File deploy.ps1
 ```
 
-Скрипт загружает текущие исходники на сервер (`/opt/todolist`), пересобирает образ
-и пересоздаёт контейнер. После деплоя: http://193.162.143.87:3000
+Скрипт загружает текущие исходники на сервер, пересобирает образ через
+docker compose и пересоздаёт контейнер. Сертификат обновляется автоматически.
 
-Ручное управление на сервере:
+Конфиг прокси сохранён в репозитории: `deploy/nginx-proxy/docker-compose.yml`
+(на сервере — `/opt/nginx-proxy/docker-compose.yml`).
 
-```bash
-cd /opt/todolist
-docker build -t todolist:latest .
-docker rm -f todolist
-docker run -d --name todolist --restart unless-stopped -p 3000:3000 todolist:latest
-```
+> VPN-сервис x-ui на сервере остановлен и отключён в автозагрузке (освободил порт 443).
+> Вернуть: `systemctl enable --now x-ui` на сервере.
 
 ## Структура проекта
 

@@ -1,0 +1,18 @@
+services:
+  todolist:
+    build: .
+    container_name: todolist
+    restart: unless-stopped
+    environment:
+      VIRTUAL_HOST: moonsoft.hopto.org
+      VIRTUAL_PORT: "3000"
+      LETSENCRYPT_HOST: moonsoft.hopto.org
+      LETSENCRYPT_EMAIL: admin@moonsoft.hopto.org
+    expose:
+      - "3000"
+    networks:
+      - proxy
+
+networks:
+  proxy:
+    external: true

@@ -13,7 +13,7 @@ $SSH_USER   = "root"
 $SSH_KEY    = Join-Path $env:USERPROFILE ".ssh\id_ed25519"
 $REMOTE_DIR = "/opt/todolist"
 $APP_NAME   = "todolist"
-$APP_PORT   = 3000
+$DOMAIN     = "moonsoft.hopto.org"
 
 $ProjectRoot = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
 
@@ -35,7 +35,8 @@ Invoke-Remote "mkdir -p $REMOTE_DIR"
 
 $files = @(
     "index.html", "package.json", "package-lock.json",
-    "vite.config.js", "Dockerfile", "nginx.conf", ".dockerignore"
+    "vite.config.js", "Dockerfile", "nginx.conf", ".dockerignore",
+    "docker-compose.yml"
 ) | ForEach-Object { Join-Path $ProjectRoot $_ }
 
 foreach ($f in $files) {
@@ -45,15 +46,14 @@ Copy-ToServer $files
 Copy-ToServer @( (Join-Path $ProjectRoot "src") )
 Write-Host "  Исходники загружены."
 
-Write-Host "== 2. Сборка образа и запуск на сервере =="
-Invoke-Remote "cd $REMOTE_DIR && docker build -t ${APP_NAME}:latest ."
+Write-Host "== 2. Сборка образа и запуск на сервере (docker compose) =="
 Invoke-Remote "docker rm -f $APP_NAME 2>/dev/null || true"
-Invoke-Remote "docker run -d --name $APP_NAME --restart unless-stopped -p ${APP_PORT}:${APP_PORT} ${APP_NAME}:latest"
+Invoke-Remote "cd $REMOTE_DIR && docker compose up -d --build"
 Invoke-Remote "systemctl enable docker >/dev/null 2>&1 || true"
 
 Write-Host "== 3. Проверка =="
-Invoke-Remote "sleep 2 && curl -s -o /dev/null -w 'HTTP %{http_code}\n' http://localhost:${APP_PORT}/"
-Invoke-Remote "docker ps --filter name=$APP_NAME --format '{{.Names}}: {{.Status}} ({{.Ports}})'"
+Invoke-Remote "sleep 2 && curl -s -o /dev/null -w 'HTTP %{http_code}\n' -H 'Host: $DOMAIN' http://localhost/"
+Invoke-Remote "docker ps --filter name=$APP_NAME --format '{{.Names}}: {{.Status}}'"
 
 Write-Host ""
-Write-Host "Готово: http://${SSH_HOST}:${APP_PORT}"
+Write-Host "Готово: https://${DOMAIN}"
