@@ -1,0 +1,15 @@
+{
+  "name": "vibe-code-todolist",
+  "version": "1.0.0",
+  "description": "Todo-приложение на Vue 3 + Tailwind CSS с простым HTTP-сервером",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": [
+    "todo",
+    "vue",
+    "tailwind"
+  ],
+  "license": "MIT"
+}
