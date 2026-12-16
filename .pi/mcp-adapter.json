@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "ssh-mcp": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "ssh-mcp",
+        "--host=193.162.143.87",
+        "--port=313",
+        "--user=root",
+        "--key=~/.ssh/id_ed25519",
+        "--timeout=1300000",
+        "--maxChars=none"
+      ],
+      "description": "SSH-доступ к удалённому серверу 193.162.143.87 (порт 313, пользователь root): выполнение команд, управление файлами.",
+      "directTools": true
+    }
+  }
+}

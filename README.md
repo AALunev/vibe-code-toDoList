@@ -34,6 +34,29 @@ npm run preview    # локальный просмотр сборки
 
 Изменения в `src/` применяются мгновенно без перезагрузки страницы (HMR).
 
+## Деплой на сервер
+
+Приложение собирается в Docker-образ (multi-stage: Node 20 → nginx) и слушает порт **3000**.
+Контейнер запускается с `--restart unless-stopped`, Docker включён в автозапуск —
+приложение стартует вместе с сервером.
+
+```powershell
+# с Windows (из корня проекта):
+powershell -ExecutionPolicy Bypass -File deploy.ps1
+```
+
+Скрипт загружает текущие исходники на сервер (`/opt/todolist`), пересобирает образ
+и пересоздаёт контейнер. После деплоя: http://193.162.143.87:3000
+
+Ручное управление на сервере:
+
+```bash
+cd /opt/todolist
+docker build -t todolist:latest .
+docker rm -f todolist
+docker run -d --name todolist --restart unless-stopped -p 3000:3000 todolist:latest
+```
+
 ## Структура проекта
 
 ```
