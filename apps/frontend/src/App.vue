@@ -2,11 +2,13 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { api, getToken, setToken, setOnUnauthorized } from './api.js'
 import AuthView from './AuthView.vue'
+import AdminView from './AdminView.vue'
 
 const THEME_KEY = 'vue-todo:dark'
 const POLL_MS = 5000 // список может обновляться на других устройствах — опрашиваем API
 
-const user    = ref(null) // { id, username } | null
+const user    = ref(null) // { id, username, is_admin } | null
+const showAdmin = ref(false) // показывать /admin вместо списка задач
 const todos   = ref([])
 const loading = ref(true)
 const error   = ref('')
@@ -57,6 +59,7 @@ async function logout() {
   setToken('')
   user.value = null
   todos.value = []
+  showAdmin.value = false
   stopPoll()
 }
 
@@ -65,6 +68,7 @@ setOnUnauthorized(() => {
   setToken('')
   user.value = null
   todos.value = []
+  showAdmin.value = false
   stopPoll()
 })
 
@@ -135,19 +139,41 @@ async function clearDone() {
 const startEdit = (todo) => { editing.value = todo.id; editText.value = todo.text }
 const toggleTheme = () => (isDark.value = !isDark.value)
 
+function goAdmin() {
+  showAdmin.value = true
+  history.pushState({ admin: true }, '', '/admin')
+}
+
+function goTasks() {
+  showAdmin.value = false
+  history.pushState({}, '', '/')
+}
+
+// Кнопка «назад» в браузере / переход по URL на /admin
+function onPopState() {
+  showAdmin.value = location.pathname === '/admin'
+}
+
 onMounted(async () => {
+  showAdmin.value = location.pathname === '/admin'
+  window.addEventListener('popstate', onPopState)
   if (getToken()) {
     try {
       user.value = await api.me() // восстановление сессии после reload
-      refresh()
-      startPoll()
+      if (!showAdmin.value) {
+        refresh()
+        startPoll()
+      }
     } catch {
       setToken('') // токен невалиден/истёк
     }
   }
   loading.value = false
 })
-onUnmounted(() => stopPoll())
+onUnmounted(() => {
+  stopPoll()
+  window.removeEventListener('popstate', onPopState)
+})
 
 watch(isDark, v => {
   document.documentElement.classList.toggle('dark', v)
@@ -165,12 +191,28 @@ watch(isDark, v => {
     <AuthView @auth="onAuthorized" />
   </template>
 
+  <!-- Админ-панель (только для админа) -->
+  <AdminView v-else-if="showAdmin" @back="goTasks" />
+
+  <!-- Не-админ на /admin: нет доступа -->
+  <div v-else-if="showAdmin" class="mx-auto max-w-xl px-4 py-10 text-center">
+    <p class="mb-4 text-slate-500">Нет доступа к админ-панели</p>
+    <button @click="goTasks"
+            class="rounded-lg bg-white px-4 py-2 text-sm shadow-sm transition hover:shadow dark:bg-slate-900">
+      ← К задачам
+    </button>
+  </div>
+
   <!-- Список задач -->
   <div v-else class="mx-auto max-w-xl px-4 py-10">
     <!-- Заголовок -->
     <header class="mb-6 flex items-center justify-between gap-3">
       <h1 class="text-2xl font-semibold tracking-tight">Мои задачи</h1>
       <div class="flex items-center gap-2">
+        <button v-if="user.is_admin" @click="goAdmin"
+                class="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white transition hover:bg-indigo-500">
+          Перейти в админ панель
+        </button>
         <span class="text-sm text-slate-500">{{ user.username }}</span>
         <button @click="logout" title="Выйти"
                 class="rounded-lg bg-white px-3 py-2 text-sm shadow-sm transition hover:text-red-600 dark:bg-slate-900">

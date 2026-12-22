@@ -49,6 +49,26 @@ db.exec(`
   }
 }
 
+// Миграция: колонка is_admin у users (idempotent)
+{
+  const hasAdmin = db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'is_admin')
+  if (!hasAdmin) {
+    db.exec('ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0')
+  }
+}
+
+// Назначение первого админа на существующей БД (idempotent):
+// если нет ни одного админа — админ 'Alexander' (NOCASE), иначе самый старый по id.
+{
+  const admins = db.prepare('SELECT COUNT(*) AS n FROM users WHERE is_admin = 1').get()
+  if (admins.n === 0) {
+    const target =
+      db.prepare("SELECT id FROM users WHERE username = 'Alexander'").get() ??
+      db.prepare('SELECT id FROM users ORDER BY id ASC LIMIT 1').get()
+    if (target) db.prepare('UPDATE users SET is_admin = 1 WHERE id = ?').run(target.id)
+  }
+}
+
 // ---------- Сессии (случайный токен в БД, TTL 30 дней) ----------
 const SESSION_TTL_SECONDS = 30 * 24 * 3600
 
@@ -62,7 +82,7 @@ function createSession(userId) {
 
 function getUserByToken(token) {
   return db.prepare(`
-    SELECT u.id, u.username
+    SELECT u.id, u.username, u.is_admin
     FROM sessions s
     JOIN users u ON u.id = s.user_id
     WHERE s.token = ? AND s.expires_at > datetime('now')
@@ -86,9 +106,19 @@ function requireAuth(req, res, next) {
   next()
 }
 
+function requireAdmin(req, res, next) {
+  if (!req.user?.is_admin) return res.status(403).json({ error: 'forbidden: admin only' })
+  next()
+}
+
 const stmts = {
-  findUser: db.prepare('SELECT id, username, password_hash FROM users WHERE username = ?'),
-  insertUser: db.prepare('INSERT INTO users (username, password_hash) VALUES (?, ?) RETURNING id, username'),
+  findUser: db.prepare('SELECT id, username, password_hash, is_admin FROM users WHERE username = ?'),
+  userCount: db.prepare('SELECT COUNT(*) AS n FROM users'),
+  insertUser: db.prepare('INSERT INTO users (username, password_hash, is_admin) VALUES (?, ?, ?) RETURNING id, username, is_admin'),
+  adminListUsers: db.prepare('SELECT id, username, is_admin, created_at FROM users ORDER BY id ASC'),
+  adminFindUser: db.prepare('SELECT id, username, is_admin FROM users WHERE id = ?'),
+  adminUpdateUser: db.prepare('UPDATE users SET username = ?, password_hash = ?, is_admin = ? WHERE id = ? RETURNING id, username, is_admin'),
+  adminCountAdmins: db.prepare('SELECT COUNT(*) AS n FROM users WHERE is_admin = 1'),
   list: db.prepare('SELECT id, text, done, created_at FROM todos WHERE user_id = ? ORDER BY id DESC'),
   get: db.prepare('SELECT id, text, done, created_at FROM todos WHERE id = ? AND user_id = ?'),
   insert: db.prepare('INSERT INTO todos (text, user_id) VALUES (?, ?) RETURNING id, text, done, created_at'),
@@ -116,9 +146,11 @@ app.post('/api/auth/register', (req, res) => {
     return res.status(400).json({ error: 'password: минимум 6 символов' })
   }
   try {
-    const user = stmts.insertUser.get(username, hashPassword(password))
+    // Первый зарегистрированный пользователь становится админом (см. §8 ТЗ: гонка — допущение)
+    const isAdmin = stmts.userCount.get().n === 0 ? 1 : 0
+    const user = stmts.insertUser.get(username, hashPassword(password), isAdmin)
     const token = createSession(user.id)
-    res.status(201).json({ token, user })
+    res.status(201).json({ token, user: { ...user, is_admin: !!user.is_admin } })
   } catch (e) {
     if (String(e.message).includes('UNIQUE')) {
       return res.status(409).json({ error: 'username уже занят' })
@@ -135,7 +167,7 @@ app.post('/api/auth/login', (req, res) => {
     return res.status(401).json({ error: 'неверный логин или пароль' })
   }
   const token = createSession(user.id)
-  res.json({ token, user: { id: user.id, username: user.username } })
+  res.json({ token, user: { id: user.id, username: user.username, is_admin: !!user.is_admin } })
 })
 
 app.post('/api/auth/logout', (req, res) => {
@@ -145,7 +177,65 @@ app.post('/api/auth/logout', (req, res) => {
 })
 
 app.get('/api/auth/me', requireAuth, (req, res) => {
-  res.json({ id: req.user.id, username: req.user.username })
+  res.json({ id: req.user.id, username: req.user.username, is_admin: !!req.user.is_admin })
+})
+
+// ---------- Админ-панель: управление пользователями ----------
+app.use('/api/admin', requireAuth, requireAdmin)
+
+app.get('/api/admin/users', (_req, res) => {
+  res.json(stmts.adminListUsers.all().map((u) => ({ ...u, is_admin: !!u.is_admin })))
+})
+
+app.patch('/api/admin/users/:id', (req, res) => {
+  const id = Number(req.params.id)
+  const existing = stmts.adminFindUser.get(id)
+  if (!existing) return res.status(404).json({ error: 'user not found' })
+
+  let { username, password, is_admin } = req.body ?? {}
+
+  if (username !== undefined) {
+    if (typeof username !== 'string' || !USERNAME_RE.test(username.trim())) {
+      return res.status(400).json({ error: 'username: 3-32 символа, латиница/цифры/_.-' })
+    }
+    username = username.trim()
+  } else {
+    username = existing.username
+  }
+
+  let passwordHash = null
+  if (password !== undefined) {
+    if (typeof password !== 'string' || password.length < 6) {
+      return res.status(400).json({ error: 'password: минимум 6 символов' })
+    }
+    passwordHash = hashPassword(password)
+  }
+
+  if (is_admin !== undefined && typeof is_admin !== 'boolean') {
+    return res.status(400).json({ error: 'is_admin must be a boolean' })
+  }
+  const isAdminValue = is_admin ?? !!existing.is_admin
+
+  // Защита от «последнего админа»: нельзя снять статус у единственного админа
+  if (existing.is_admin && !isAdminValue) {
+    const admins = stmts.adminCountAdmins.get()
+    if (admins.n <= 1) {
+      return res.status(400).json({ error: 'нельзя снять админа с единственного администратора' })
+    }
+  }
+
+  try {
+    const updated = passwordHash !== null
+      ? stmts.adminUpdateUser.get(username, passwordHash, isAdminValue ? 1 : 0, id)
+      : db.prepare('UPDATE users SET username = ?, is_admin = ? WHERE id = ? RETURNING id, username, is_admin')
+          .get(username, isAdminValue ? 1 : 0, id)
+    res.json({ ...updated, is_admin: !!updated.is_admin })
+  } catch (e) {
+    if (String(e.message).includes('UNIQUE')) {
+      return res.status(409).json({ error: 'username уже занят' })
+    }
+    throw e
+  }
 })
 
 // ---------- Задачи (только для авторизованных, только свои) ----------

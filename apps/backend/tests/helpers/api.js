@@ -31,5 +31,8 @@ export function createApi(port) {
     updateTodo: (id, patch, token) => request('PATCH', `/api/todos/${id}`, { body: patch, token }),
     deleteTodo: (id, token) => request('DELETE', `/api/todos/${id}`, { token }),
     clearDone: (token) => request('DELETE', '/api/todos/done', { token }),
+
+    adminListUsers: (token) => request('GET', '/api/admin/users', { token }),
+    adminUpdateUser: (id, patch, token) => request('PATCH', `/api/admin/users/${id}`, { body: patch, token }),
   }
 }

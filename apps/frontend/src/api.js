@@ -53,4 +53,7 @@ export const api = {
   update: (id, patch) => request(`/todos/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   remove: (id) => request(`/todos/${id}`, { method: 'DELETE' }),
   clearDone: () => request('/todos/done', { method: 'DELETE' }),
+
+  adminUsers: () => request('/admin/users'),
+  adminUpdateUser: (id, patch) => request(`/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
 }
