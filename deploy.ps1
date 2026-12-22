@@ -43,6 +43,21 @@ function Copy-ToServer {
     if ($LASTEXITCODE -ne 0) { throw "Не удалось загрузить файлы на сервер" }
 }
 
+# apps/ — архив tar.gz без node_modules/dist (scp всего apps тянет ~100+ МБ и виснет;
+# бинарный пайп tar|ssh в PowerShell 5.1 ломается — поэтому через временный файл)
+function Copy-Apps {
+    # ВАЖНО: имя архива без диска/двоеточия — GNU tar в PATH трактует "C:\..." как host:path
+    $tarName = "todolist-apps.tar.gz"
+    $tarPath = Join-Path $env:TEMP $tarName
+    Push-Location $env:TEMP
+    try { tar -czf $tarName -C $ProjectRoot --exclude node_modules --exclude dist apps } finally { Pop-Location }
+    if ($LASTEXITCODE -ne 0) { throw "Не удалось создать архив apps" }
+    scp -i $SSH_KEY -P $SSH_PORT -o StrictHostKeyChecking=accept-new $tarPath "${SSH_USER}@${SSH_HOST}:/tmp/todolist-apps.tar.gz"
+    if ($LASTEXITCODE -ne 0) { throw "Не удалось загрузить архив apps на сервер" }
+    Invoke-Remote "tar -xzf /tmp/todolist-apps.tar.gz -C $REMOTE_DIR && rm -f /tmp/todolist-apps.tar.gz"
+    Remove-Item $tarPath -Force
+}
+
 Write-Host "== 1. Загрузка исходников с $ProjectRoot =="
 Invoke-Remote "mkdir -p $REMOTE_DIR"
 # Убираем старую структуру (одноуровневый фронтенд + nginx.conf) с прошлого деплоя
@@ -65,7 +80,7 @@ $compose = $compose.Replace("__DOMAIN__", $DOMAIN).Replace("__LETSENCRYPT_EMAIL_
 
 Copy-ToServer $files
 Copy-ToServer @( (Join-Path $staging "docker-compose.yml") )
-Copy-ToServer @( (Join-Path $ProjectRoot "apps") )
+Copy-Apps
 Write-Host "  Исходники загружены."
 
 Write-Host "== 2. Сборка образа и запуск на сервере (docker compose) =="
