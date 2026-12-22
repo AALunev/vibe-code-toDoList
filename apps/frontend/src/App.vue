@@ -3,12 +3,14 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { api, getToken, setToken, setOnUnauthorized } from './api.js'
 import AuthView from './AuthView.vue'
 import AdminView from './AdminView.vue'
+import AccountView from './AccountView.vue'
 
 const THEME_KEY = 'vue-todo:dark'
 const POLL_MS = 5000 // список может обновляться на других устройствах — опрашиваем API
 
 const user    = ref(null) // { id, username, is_admin } | null
-const showAdmin = ref(false) // показывать /admin вместо списка задач
+const showAdmin = ref(false)   // показывать /admin вместо списка задач
+const showAccount = ref(false) // показывать /account (личный кабинет) вместо списка задач
 const todos   = ref([])
 const loading = ref(true)
 const error   = ref('')
@@ -139,23 +141,33 @@ async function clearDone() {
 const startEdit = (todo) => { editing.value = todo.id; editText.value = todo.text }
 const toggleTheme = () => (isDark.value = !isDark.value)
 
+function goAccount() {
+  showAdmin.value = false
+  showAccount.value = true
+  history.pushState({ account: true }, '', '/account')
+}
+
 function goAdmin() {
   showAdmin.value = true
+  showAccount.value = false
   history.pushState({ admin: true }, '', '/admin')
 }
 
 function goTasks() {
   showAdmin.value = false
+  showAccount.value = false
   history.pushState({}, '', '/')
 }
 
-// Кнопка «назад» в браузере / переход по URL на /admin
+// Кнопка «назад» в браузере / переход по URL на /admin и /account
 function onPopState() {
   showAdmin.value = location.pathname === '/admin'
+  showAccount.value = location.pathname === '/account'
 }
 
 onMounted(async () => {
   showAdmin.value = location.pathname === '/admin'
+  showAccount.value = location.pathname === '/account'
   window.addEventListener('popstate', onPopState)
   if (getToken()) {
     try {
@@ -191,8 +203,11 @@ watch(isDark, v => {
     <AuthView @auth="onAuthorized" />
   </template>
 
+  <!-- Личный кабинет (/account) -->
+  <AccountView v-else-if="showAccount" :user="user" :todos="todos" @back="goTasks" />
+
   <!-- Админ-панель (только для админа) -->
-  <AdminView v-else-if="showAdmin" @back="goTasks" />
+  <AdminView v-else-if="showAdmin && user.is_admin" @back="goTasks" />
 
   <!-- Не-админ на /admin: нет доступа -->
   <div v-else-if="showAdmin" class="mx-auto max-w-xl px-4 py-10 text-center">
@@ -209,6 +224,10 @@ watch(isDark, v => {
     <header class="mb-6 flex items-center justify-between gap-3">
       <h1 class="text-2xl font-semibold tracking-tight">Мои задачи</h1>
       <div class="flex items-center gap-2">
+        <button @click="goAccount"
+                class="rounded-lg bg-white px-3 py-2 text-sm shadow-sm transition hover:shadow dark:bg-slate-900">
+          Личный кабинет
+        </button>
         <button v-if="user.is_admin" @click="goAdmin"
                 class="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white transition hover:bg-indigo-500">
           Перейти в админ панель

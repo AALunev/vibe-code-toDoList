@@ -87,3 +87,83 @@ describe('сессии', () => {
     expect((await api.me(reg.token)).status).toBe(401)
   })
 })
+
+describe('смена пароля', () => {
+  // №1: без токена → 401
+  test('смена пароля без токена → 401', async () => {
+    const { status } = await api.changePassword('password1', 'newpassword1')
+    expect(status).toBe(401)
+  })
+
+  test('смена пароля с мусорным токеном → 401', async () => {
+    const { status } = await api.changePassword('password1', 'newpassword1', 'deadbeef')
+    expect(status).toBe(401)
+  })
+
+  // №3: невалидный newPassword → 400 (короткий / не строка / отсутствует)
+  test('newPassword короче 6 символов → 400', async () => {
+    const { data: reg } = await api.register('gina', 'password1')
+    const { status, data } = await api.changePassword('password1', '123', reg.token)
+    expect(status).toBe(400)
+    expect(data.error).toMatch(/newPassword/)
+  })
+
+  test('newPassword не строка → 400', async () => {
+    const { data: reg } = await api.register('hank', 'password1')
+    expect((await api.changePassword('password1', 123456, reg.token)).status).toBe(400)
+    expect((await api.changePassword('password1', null, reg.token)).status).toBe(400)
+  })
+
+  test('newPassword отсутствует → 400', async () => {
+    const { data: reg } = await api.register('ivan', 'password1')
+    expect((await api.changePassword('password1', undefined, reg.token)).status).toBe(400)
+  })
+
+  // №2: неверный currentPassword → 401
+  test('неверный currentPassword → 401', async () => {
+    const { data: reg } = await api.register('judy', 'password1')
+    const { status, data } = await api.changePassword('wrong-pass', 'newpassword1', reg.token)
+    expect(status).toBe(401)
+    expect(data.error).toMatch(/пароль/i)
+  })
+
+  test('currentPassword отсутствует → 401', async () => {
+    const { data: reg } = await api.register('ken', 'password1')
+    expect((await api.changePassword(undefined, 'newpassword1', reg.token)).status).toBe(401)
+  })
+
+  // №4–8: успешная смена + инвалидация других сессий
+  test('успешная смена → 200 {ok:true}; старый пароль отклоняется, новый работает', async () => {
+    const { data: reg } = await api.register('lara', 'password1')
+    const { status, data } = await api.changePassword('password1', 'newpassword2', reg.token)
+    expect(status).toBe(200)
+    expect(data).toEqual({ ok: true })
+
+    // №5: вход со старым паролем → 401
+    expect((await api.login('lara', 'password1')).status).toBe(401)
+    // №6: вход с новым паролем → 200 + токен
+    const login = await api.login('lara', 'newpassword2')
+    expect(login.status).toBe(200)
+    expect(typeof login.data.token).toBe('string')
+  })
+
+  test('после смены текущая сессия жива (me старым токеном → 200)', async () => {
+    const { data: reg } = await api.register('mona', 'password1')
+    expect((await api.changePassword('password1', 'newpassword2', reg.token)).status).toBe(200)
+    // №7
+    const me = await api.me(reg.token)
+    expect(me.status).toBe(200)
+    expect(me.data.username).toBe('mona')
+  })
+
+  test('после смены другие сессии пользователя убиваются (me её токеном → 401)', async () => {
+    const { data: reg } = await api.register('nick', 'password1')
+    const second = await api.login('nick', 'password1') // вторая сессия (другое устройство)
+    expect(second.status).toBe(200)
+
+    expect((await api.changePassword('password1', 'newpassword2', reg.token)).status).toBe(200)
+    // №8: сессия, с которой меняли пароль, жива; вторая — мертва
+    expect((await api.me(reg.token)).status).toBe(200)
+    expect((await api.me(second.data.token)).status).toBe(401)
+  })
+})

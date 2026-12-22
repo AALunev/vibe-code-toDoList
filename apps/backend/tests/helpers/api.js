@@ -26,6 +26,8 @@ export function createApi(port) {
     login: (username, password) => request('POST', '/api/auth/login', { body: { username, password } }),
     logout: (token) => request('POST', '/api/auth/logout', { token }),
     me: (token) => request('GET', '/api/auth/me', { token }),
+    changePassword: (currentPassword, newPassword, token) =>
+      request('POST', '/api/auth/change-password', { body: { currentPassword, newPassword }, token }),
     listTodos: (token) => request('GET', '/api/todos', { token }),
     createTodo: (text, token) => request('POST', '/api/todos', { body: { text }, token }),
     updateTodo: (id, patch, token) => request('PATCH', `/api/todos/${id}`, { body: patch, token }),

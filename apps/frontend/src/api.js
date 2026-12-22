@@ -29,7 +29,8 @@ async function request(path, options = {}) {
   if (token) headers.Authorization = `Bearer ${token}`
 
   const res = await fetch(BASE + path, { ...options, headers })
-  if (res.status === 401 && token && onUnauthorized) onUnauthorized()
+  // skipAuthRedirect: не разлогинивать при 401 от change-password (неверный старый пароль — это ошибка формы, а не истёкшая сессия)
+  if (res.status === 401 && token && onUnauthorized && !options.skipAuthRedirect) onUnauthorized()
 
   if (!res.ok) {
     let message = `HTTP ${res.status}`
@@ -47,6 +48,12 @@ export const api = {
   login: (username, password) => request('/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) }),
   logout: () => request('/auth/logout', { method: 'POST' }),
   me: () => request('/auth/me'),
+  changePassword: (currentPassword, newPassword) =>
+    request('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+      skipAuthRedirect: true,
+    }),
 
   list: () => request('/todos'),
   create: (text) => request('/todos', { method: 'POST', body: JSON.stringify({ text }) }),

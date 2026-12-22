@@ -93,6 +93,11 @@ function destroySession(token) {
   db.prepare('DELETE FROM sessions WHERE token = ?').run(token)
 }
 
+// Все сессии пользователя кроме текущей (после смены пароля — безопасный дефолт, FR5)
+function destroyOtherSessions(userId, currentToken) {
+  db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(userId, currentToken)
+}
+
 function bearerToken(req) {
   const header = req.headers.authorization || ''
   return header.startsWith('Bearer ') ? header.slice(7).trim() : ''
@@ -113,6 +118,7 @@ function requireAdmin(req, res, next) {
 
 const stmts = {
   findUser: db.prepare('SELECT id, username, password_hash, is_admin FROM users WHERE username = ?'),
+  findUserById: db.prepare('SELECT id, username, password_hash FROM users WHERE id = ?'),
   userCount: db.prepare('SELECT COUNT(*) AS n FROM users'),
   insertUser: db.prepare('INSERT INTO users (username, password_hash, is_admin) VALUES (?, ?, ?) RETURNING id, username, is_admin'),
   adminListUsers: db.prepare('SELECT id, username, is_admin, created_at FROM users ORDER BY id ASC'),
@@ -178,6 +184,21 @@ app.post('/api/auth/logout', (req, res) => {
 
 app.get('/api/auth/me', requireAuth, (req, res) => {
   res.json({ id: req.user.id, username: req.user.username, is_admin: !!req.user.is_admin })
+})
+
+// Смена пароля: старый пароль + новый (FR4/FR5); повтор нового — только UI-валидация
+app.post('/api/auth/change-password', requireAuth, (req, res) => {
+  const { currentPassword, newPassword } = req.body ?? {}
+  if (typeof newPassword !== 'string' || newPassword.length < 6) {
+    return res.status(400).json({ error: 'newPassword: минимум 6 символов' })
+  }
+  const user = stmts.findUserById.get(req.user.id)
+  if (!user || !verifyPassword(typeof currentPassword === 'string' ? currentPassword : '', user.password_hash)) {
+    return res.status(401).json({ error: 'неверный текущий пароль' })
+  }
+  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(newPassword), req.user.id)
+  destroyOtherSessions(req.user.id, bearerToken(req)) // текущая сессия остаётся валидной
+  res.json({ ok: true })
 })
 
 // ---------- Админ-панель: управление пользователями ----------
