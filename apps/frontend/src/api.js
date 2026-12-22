@@ -26,11 +26,12 @@ export function setOnUnauthorized(fn) {
 
 async function request(path, options = {}) {
   const headers = { 'Content-Type': 'application/json' }
-  if (token) headers.Authorization = `Bearer ${token}`
+  // public: публичные share-запросы идут без Bearer и не триггерят onUnauthorized при 401 (§8 ТЗ)
+  if (token && !options.public) headers.Authorization = `Bearer ${token}`
 
   const res = await fetch(BASE + path, { ...options, headers })
   // skipAuthRedirect: не разлогинивать при 401 от change-password (неверный старый пароль — это ошибка формы, а не истёкшая сессия)
-  if (res.status === 401 && token && onUnauthorized && !options.skipAuthRedirect) onUnauthorized()
+  if (res.status === 401 && token && onUnauthorized && !options.skipAuthRedirect && !options.public) onUnauthorized()
 
   if (!res.ok) {
     let message = `HTTP ${res.status}`
@@ -55,11 +56,32 @@ export const api = {
       skipAuthRedirect: true,
     }),
 
-  list: () => request('/todos'),
-  create: (text) => request('/todos', { method: 'POST', body: JSON.stringify({ text }) }),
+  // listId опционален: без него — все свои задачи (обратно-совместимо)
+  list: (listId) => request(listId ? `/todos?list_id=${listId}` : '/todos'),
+  create: (text, listId) =>
+    request('/todos', { method: 'POST', body: JSON.stringify(listId ? { text, list_id: listId } : { text }) }),
   update: (id, patch) => request(`/todos/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   remove: (id) => request(`/todos/${id}`, { method: 'DELETE' }),
   clearDone: () => request('/todos/done', { method: 'DELETE' }),
+
+  lists: () => request('/lists'),
+  createList: (name) => request('/lists', { method: 'POST', body: JSON.stringify({ name }) }),
+  renameList: (id, name) => request(`/lists/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
+  removeList: (id) => request(`/lists/${id}`, { method: 'DELETE' }),
+
+  createShare: (id, mode) => request(`/lists/${id}/share`, { method: 'POST', body: JSON.stringify({ mode }) }),
+  setShareMode: (id, mode) => request(`/lists/${id}/share`, { method: 'PATCH', body: JSON.stringify({ mode }) }),
+  revokeShare: (id) => request(`/lists/${id}/share`, { method: 'DELETE' }),
+  refreshShare: (id) => request(`/lists/${id}/share/refresh`, { method: 'POST' }),
+
+  // Публичный доступ по токену — без Bearer-заголовка (ShareView)
+  shareInfo: (shareToken) => request(`/share/${shareToken}`, { public: true }),
+  shareAddTodo: (shareToken, text) =>
+    request(`/share/${shareToken}/todos`, { method: 'POST', body: JSON.stringify({ text }), public: true }),
+  shareUpdateTodo: (shareToken, id, patch) =>
+    request(`/share/${shareToken}/todos/${id}`, { method: 'PATCH', body: JSON.stringify(patch), public: true }),
+  shareRemoveTodo: (shareToken, id) =>
+    request(`/share/${shareToken}/todos/${id}`, { method: 'DELETE', public: true }),
 
   adminUsers: () => request('/admin/users'),
   adminUpdateUser: (id, patch) => request(`/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),

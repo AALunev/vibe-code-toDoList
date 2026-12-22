@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SCRYPT_OPTS, USERNAME_RE, hashPassword, verifyPassword } from './security.js'
+import { generateShareToken, isValidShareMode } from './sharing.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -36,6 +37,14 @@ db.exec(`
     done       INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1)),
     created_at TEXT    NOT NULL DEFAULT (datetime('now'))
   );
+  CREATE TABLE IF NOT EXISTS lists (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    name         TEXT NOT NULL,
+    user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    share_token  TEXT UNIQUE,          -- NULL = не расшарен
+    share_mode   TEXT CHECK (share_mode IN ('view','edit')),
+    created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+  );
 `)
 
 // Миграция: колонка user_id + удаление старых задач без владельца (idempotent)
@@ -47,6 +56,34 @@ db.exec(`
     db.exec('DELETE FROM todos WHERE user_id IS NULL')
     db.exec('COMMIT')
   }
+}
+
+// Миграция: колонка todos.list_id (idempotent)
+{
+  const hasListId = db.prepare('PRAGMA table_info(todos)').all().some((c) => c.name === 'list_id')
+  if (!hasListId) {
+    db.exec('BEGIN')
+    db.exec('ALTER TABLE todos ADD COLUMN list_id INTEGER REFERENCES lists(id)')
+    db.exec('COMMIT')
+  }
+}
+
+// Бэкфилл (идемпотентен, выполняется при каждом старте): каждому пользователю без списков
+// создаётся список «Мои задачи», все задачи с list_id IS NULL привязываются к его списку.
+{
+  db.exec('BEGIN')
+  db.exec(`
+    INSERT INTO lists (name, user_id)
+    SELECT 'Мои задачи', u.id FROM users u
+    WHERE NOT EXISTS (SELECT 1 FROM lists l WHERE l.user_id = u.id)
+  `)
+  db.exec(`
+    UPDATE todos SET list_id = (
+      SELECT l.id FROM lists l WHERE l.user_id = todos.user_id ORDER BY l.id ASC LIMIT 1
+    )
+    WHERE list_id IS NULL AND user_id IS NOT NULL
+  `)
+  db.exec('COMMIT')
 }
 
 // Миграция: колонка is_admin у users (idempotent)
@@ -125,15 +162,51 @@ const stmts = {
   adminFindUser: db.prepare('SELECT id, username, is_admin FROM users WHERE id = ?'),
   adminUpdateUser: db.prepare('UPDATE users SET username = ?, password_hash = ?, is_admin = ? WHERE id = ? RETURNING id, username, is_admin'),
   adminCountAdmins: db.prepare('SELECT COUNT(*) AS n FROM users WHERE is_admin = 1'),
-  list: db.prepare('SELECT id, text, done, created_at FROM todos WHERE user_id = ? ORDER BY id DESC'),
-  get: db.prepare('SELECT id, text, done, created_at FROM todos WHERE id = ? AND user_id = ?'),
-  insert: db.prepare('INSERT INTO todos (text, user_id) VALUES (?, ?) RETURNING id, text, done, created_at'),
-  update: db.prepare('UPDATE todos SET text = ?, done = ? WHERE id = ? AND user_id = ? RETURNING id, text, done, created_at'),
+  list: db.prepare('SELECT id, text, done, created_at, list_id FROM todos WHERE user_id = ? ORDER BY id DESC'),
+  listInList: db.prepare('SELECT id, text, done, created_at, list_id FROM todos WHERE user_id = ? AND list_id = ? ORDER BY id DESC'),
+  get: db.prepare('SELECT id, text, done, created_at, list_id FROM todos WHERE id = ? AND user_id = ?'),
+  insert: db.prepare('INSERT INTO todos (text, user_id, list_id) VALUES (?, ?, ?) RETURNING id, text, done, created_at, list_id'),
+  update: db.prepare('UPDATE todos SET text = ?, done = ? WHERE id = ? AND user_id = ? RETURNING id, text, done, created_at, list_id'),
   remove: db.prepare('DELETE FROM todos WHERE id = ? AND user_id = ?'),
   clearDone: db.prepare('DELETE FROM todos WHERE done = 1 AND user_id = ?'),
+
+  // Списки
+  listAll: db.prepare('SELECT id, name, created_at, share_token, share_mode FROM lists WHERE user_id = ? ORDER BY id ASC'),
+  findList: db.prepare('SELECT id, name, created_at, share_token, share_mode FROM lists WHERE id = ? AND user_id = ?'),
+  insertList: db.prepare('INSERT INTO lists (name, user_id) VALUES (?, ?) RETURNING id, name, created_at, share_token, share_mode'),
+  insertDefaultList: db.prepare("INSERT INTO lists (name, user_id) VALUES ('Мои задачи', ?)"),
+  oldestList: db.prepare('SELECT id FROM lists WHERE user_id = ? ORDER BY id ASC LIMIT 1'),
+  countLists: db.prepare('SELECT COUNT(*) AS n FROM lists WHERE user_id = ?'),
+  updateListName: db.prepare('UPDATE lists SET name = ? WHERE id = ? AND user_id = ? RETURNING id, name, created_at, share_token, share_mode'),
+  deleteList: db.prepare('DELETE FROM lists WHERE id = ? AND user_id = ?'),
+  deleteTodosOfList: db.prepare('DELETE FROM todos WHERE list_id = ?'),
+
+  // Шаринг (владелец)
+  setShare: db.prepare('UPDATE lists SET share_token = ?, share_mode = ? WHERE id = ? AND user_id = ? RETURNING share_token, share_mode'),
+  clearShare: db.prepare('UPDATE lists SET share_token = NULL, share_mode = NULL WHERE id = ? AND user_id = ?'),
+
+  // Шаринг (публичный доступ по токену)
+  findShareByToken: db.prepare(`
+    SELECT l.id AS list_id, l.user_id, l.name AS list_name, l.share_mode AS mode, u.username AS owner_username
+    FROM lists l JOIN users u ON u.id = l.user_id
+    WHERE l.share_token = ?
+  `),
+  shareTodos: db.prepare('SELECT id, text, done, created_at FROM todos WHERE list_id = ? ORDER BY id DESC'),
+  shareGetTodo: db.prepare('SELECT id, text, done FROM todos WHERE id = ? AND list_id = ?'),
+  shareInsertTodo: db.prepare('INSERT INTO todos (text, user_id, list_id) VALUES (?, ?, ?) RETURNING id, text, done, created_at'),
+  shareUpdateTodo: db.prepare('UPDATE todos SET text = ?, done = ? WHERE id = ? AND list_id = ? RETURNING id, text, done, created_at'),
+  shareRemoveTodo: db.prepare('DELETE FROM todos WHERE id = ? AND list_id = ?'),
 }
 
-const toRow = (t) => t && { id: t.id, text: t.text, done: !!t.done, created_at: t.created_at }
+const toRow = (t) => t && { id: t.id, text: t.text, done: !!t.done, created_at: t.created_at, list_id: t.list_id ?? null }
+const toPublicTodo = (t) => t && { id: t.id, text: t.text, done: !!t.done, created_at: t.created_at }
+
+// Имя списка: 1–64 символа после trim, иначе null (допущение ТЗ §10: дубли имён допустимы)
+function validListName(raw) {
+  if (typeof raw !== 'string') return null
+  const name = raw.trim()
+  return name.length >= 1 && name.length <= 64 ? name : null
+}
 
 // ---------- API ----------
 const app = express()
@@ -155,6 +228,7 @@ app.post('/api/auth/register', (req, res) => {
     // Первый зарегистрированный пользователь становится админом (см. §8 ТЗ: гонка — допущение)
     const isAdmin = stmts.userCount.get().n === 0 ? 1 : 0
     const user = stmts.insertUser.get(username, hashPassword(password), isAdmin)
+    stmts.insertDefaultList.run(user.id) // FR2: у нового пользователя сразу список «Мои задачи»
     const token = createSession(user.id)
     res.status(201).json({ token, user: { ...user, is_admin: !!user.is_admin } })
   } catch (e) {
@@ -259,17 +333,187 @@ app.patch('/api/admin/users/:id', (req, res) => {
   }
 })
 
+// ---------- Списки (только для авторизованных, только свои) ----------
+app.use('/api/lists', requireAuth)
+
+app.get('/api/lists', (req, res) => {
+  res.json(stmts.listAll.all(req.user.id))
+})
+
+app.post('/api/lists', (req, res) => {
+  const name = validListName(req.body?.name)
+  if (!name) return res.status(400).json({ error: 'name: 1-64 символа' })
+  res.status(201).json(stmts.insertList.get(name, req.user.id))
+})
+
+app.patch('/api/lists/:id', (req, res) => {
+  const name = validListName(req.body?.name)
+  if (!name) return res.status(400).json({ error: 'name: 1-64 символа' })
+  const updated = stmts.updateListName.get(name, Number(req.params.id), req.user.id)
+  if (!updated) return res.status(404).json({ error: 'list not found' })
+  res.json(updated)
+})
+
+app.delete('/api/lists/:id', (req, res) => {
+  const id = Number(req.params.id)
+  const list = stmts.findList.get(id, req.user.id)
+  if (!list) return res.status(404).json({ error: 'list not found' })
+  if (stmts.countLists.get(req.user.id).n <= 1) {
+    return res.status(400).json({ error: 'нельзя удалить единственный список' })
+  }
+  // Удаление вместе с задачами и шарингом (шаринг умрёт вместе со строкой списка)
+  db.exec('BEGIN')
+  try {
+    stmts.deleteTodosOfList.run(id)
+    stmts.deleteList.run(id, req.user.id)
+    db.exec('COMMIT')
+  } catch (e) {
+    db.exec('ROLLBACK')
+    throw e
+  }
+  res.status(204).end()
+})
+
+// ---------- Шаринг (владелец, requireAuth) ----------
+
+app.post('/api/lists/:id/share', (req, res) => {
+  const mode = req.body?.mode
+  if (!isValidShareMode(mode)) return res.status(400).json({ error: "mode: 'view' или 'edit'" })
+  const list = stmts.findList.get(Number(req.params.id), req.user.id)
+  if (!list) return res.status(404).json({ error: 'list not found' })
+  if (list.share_token) {
+    return res.status(409).json({ error: 'список уже расшарен: сначала отзовите доступ или обновите ссылку' })
+  }
+  const token = generateShareToken()
+  stmts.setShare.get(token, mode, list.id, req.user.id)
+  res.json({ share_token: token, share_mode: mode, url: `/s/${token}` })
+})
+
+app.patch('/api/lists/:id/share', (req, res) => {
+  const mode = req.body?.mode
+  if (!isValidShareMode(mode)) return res.status(400).json({ error: "mode: 'view' или 'edit'" })
+  const list = stmts.findList.get(Number(req.params.id), req.user.id)
+  if (!list) return res.status(404).json({ error: 'list not found' })
+  if (!list.share_token) return res.status(404).json({ error: 'шаринг не создан' })
+  const updated = stmts.setShare.get(list.share_token, mode, list.id, req.user.id)
+  res.json(updated)
+})
+
+app.delete('/api/lists/:id/share', (req, res) => {
+  const list = stmts.findList.get(Number(req.params.id), req.user.id)
+  if (!list) return res.status(404).json({ error: 'list not found' })
+  if (!list.share_token) return res.status(404).json({ error: 'шаринг не создан' })
+  stmts.clearShare.run(list.id, req.user.id)
+  res.status(204).end()
+})
+
+// Перегенерация токена: старый перестаёт работать, режим сохраняется
+app.post('/api/lists/:id/share/refresh', (req, res) => {
+  const list = stmts.findList.get(Number(req.params.id), req.user.id)
+  if (!list) return res.status(404).json({ error: 'list not found' })
+  if (!list.share_token) return res.status(404).json({ error: 'шаринг не создан' })
+  const token = generateShareToken()
+  const updated = stmts.setShare.get(token, list.share_mode, list.id, req.user.id)
+  res.json(updated)
+})
+
+// ---------- Публичный доступ по токену шаринга (БЕЗ авторизации) ----------
+// ВАЖНО: эти роуты регистрируются до любых app.use с requireAuth, пересекающих префиксы.
+
+function findShare(token) {
+  return typeof token === 'string' && token ? stmts.findShareByToken.get(token) ?? null : null
+}
+
+app.get('/api/share/:token', (req, res) => {
+  const share = findShare(req.params.token)
+  if (!share) return res.status(404).json({ error: 'ссылка недействительна' })
+  res.json({
+    list_name: share.list_name,
+    owner_username: share.owner_username,
+    mode: share.mode,
+    todos: stmts.shareTodos.all(share.list_id).map(toPublicTodo),
+  })
+})
+
+app.post('/api/share/:token/todos', (req, res) => {
+  const share = findShare(req.params.token)
+  if (!share) return res.status(404).json({ error: 'ссылка недействительна' })
+  if (share.mode !== 'edit') return res.status(403).json({ error: 'доступ только для просмотра' })
+  const text = typeof req.body?.text === 'string' ? req.body.text.trim() : ''
+  if (!text) return res.status(400).json({ error: 'text is required' })
+  res.status(201).json(toPublicTodo(stmts.shareInsertTodo.get(text, share.user_id, share.list_id)))
+})
+
+app.patch('/api/share/:token/todos/:id', (req, res) => {
+  const share = findShare(req.params.token)
+  if (!share) return res.status(404).json({ error: 'ссылка недействительна' })
+  if (share.mode !== 'edit') return res.status(403).json({ error: 'доступ только для просмотра' })
+  const id = Number(req.params.id)
+  const existing = stmts.shareGetTodo.get(id, share.list_id)
+  if (!existing) return res.status(404).json({ error: 'todo not found' })
+
+  let { text, done } = req.body ?? {}
+  if (text !== undefined) {
+    if (typeof text !== 'string' || !text.trim()) {
+      return res.status(400).json({ error: 'text must be a non-empty string' })
+    }
+    text = text.trim()
+  } else {
+    text = existing.text
+  }
+  if (done !== undefined && typeof done !== 'boolean') {
+    return res.status(400).json({ error: 'done must be a boolean' })
+  }
+  const doneValue = done ?? !!existing.done
+
+  const updated = stmts.shareUpdateTodo.get(text, doneValue ? 1 : 0, id, share.list_id)
+  if (!updated) return res.status(404).json({ error: 'todo not found' })
+  res.json(toPublicTodo(updated))
+})
+
+app.delete('/api/share/:token/todos/:id', (req, res) => {
+  const share = findShare(req.params.token)
+  if (!share) return res.status(404).json({ error: 'ссылка недействительна' })
+  if (share.mode !== 'edit') return res.status(403).json({ error: 'доступ только для просмотра' })
+  const info = stmts.shareRemoveTodo.run(Number(req.params.id), share.list_id)
+  if (!info.changes) return res.status(404).json({ error: 'todo not found' })
+  res.status(204).end()
+})
+
 // ---------- Задачи (только для авторизованных, только свои) ----------
 app.use('/api/todos', requireAuth)
 
 app.get('/api/todos', (req, res) => {
+  // Опциональный фильтр list_id (обратно-совместимо: без него — все свои задачи)
+  if (req.query.list_id !== undefined) {
+    const id = Number(req.query.list_id)
+    const list = Number.isInteger(id) ? stmts.findList.get(id, req.user.id) : null
+    if (!list) return res.status(404).json({ error: 'list not found' })
+    return res.json(stmts.listInList.all(req.user.id, id).map(toRow))
+  }
   res.json(stmts.list.all(req.user.id).map(toRow))
 })
 
 app.post('/api/todos', (req, res) => {
   const text = typeof req.body?.text === 'string' ? req.body.text.trim() : ''
   if (!text) return res.status(400).json({ error: 'text is required' })
-  res.status(201).json(toRow(stmts.insert.get(text, req.user.id)))
+
+  let listId
+  if (req.body?.list_id !== undefined) {
+    const id = Number(req.body.list_id)
+    const list = Number.isInteger(id) ? stmts.findList.get(id, req.user.id) : null
+    if (!list) return res.status(404).json({ error: 'list not found' })
+    listId = id
+  } else {
+    // Без list_id — самый старый список пользователя (дефолтный «Мои задачи»)
+    let oldest = stmts.oldestList.get(req.user.id)
+    if (!oldest) {
+      stmts.insertDefaultList.run(req.user.id) // defensively: список всегда есть, но подстрахуемся
+      oldest = stmts.oldestList.get(req.user.id)
+    }
+    listId = oldest.id
+  }
+  res.status(201).json(toRow(stmts.insert.get(text, req.user.id, listId)))
 })
 
 // ВАЖНО: регистрируем раньше /api/todos/:id, иначе "done" съест параметр id

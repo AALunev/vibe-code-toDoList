@@ -40,16 +40,24 @@ npx jest tests/e2e/auth.test.js    # один файл
 apps/backend/
 ├── jest.config.cjs
 ├── src/security.js        # вынесенная логика паролей/username (тестируемая)
+├── src/sharing.js         # чистая логика шаринга: generateShareToken, isValidShareMode
 └── tests/
     ├── helpers/
     │   ├── server.js      # startServer()/stopServer(): реальный процесс, PORT=0, временная БД
-    │   └── api.js         # createApi(port): fetch-обёртка (register/login/todos/...)
+    │   └── api.js         # createApi(port): fetch-обёртка (register/login/todos/lists/share/...)
     ├── e2e/
     │   ├── auth.test.js   # регистрация, вход, сессии, logout
-    │   └── todos.test.js  # создание задач, отметка done, изоляция пользователей, удаление
+    │   ├── todos.test.js  # создание задач, отметка done, изоляция пользователей, удаление
+    │   ├── admin.test.js  # админ-панель: список/редактирование юзеров, защита последнего админа
+    │   ├── lists.test.js  # CRUD списков, бэкфилл «Мои задачи», запрет удаления единственного, list_id у задач
+    │   └── share.test.js  # создание/режим/refresh/отзыв шаринга, 409, публичный доступ, 403 в view, 404
     └── unit/
-        └── security.test.js
+        ├── security.test.js
+        └── sharing.test.js  # токены/валидация режимов
 ```
+
+Текущее состояние: **105 тестов** (e2e + unit), все зелёные — прогоняйте `npm test`
+перед сдачей любого функционала.
 
 ## По какому принципу создавать тесты
 

@@ -14,7 +14,7 @@ npm run build          # продакшн-сборка фронтенда → ap
 ```
 
 - Прокси `/api` в dev-режиме работает только когда запущен backend (порт 3001).
-- Vite-dev отдаёт index.html и на `/admin`, `/account` (SPA-fallback) — pathname-роутинг работает в dev.
+- Vite-dev отдаёт index.html и на `/admin`, `/account`, `/s/<token>` (SPA-fallback) — pathname-роутинг работает в dev.
 - БД локально: `apps/backend/data/todos.db` (создаётся автоматически; в `.gitignore`,
   как и `*.db*`, `apps/backend/data/`, `.env`). На бою — docker-том.
 - Остановка dev-серверов на Windows: найти PID по порту (`netstat -ano | grep -E ":(3001|5173)\s"`)
