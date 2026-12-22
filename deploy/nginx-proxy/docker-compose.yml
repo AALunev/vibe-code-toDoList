@@ -21,7 +21,8 @@ services:
     depends_on:
       - nginx-proxy
     environment:
-      DEFAULT_EMAIL: admin@moonsoft.hopto.org
+      # Плейсхолдер: подставить реальное значение из agent-config.md (LETSENCRYPT_EMAIL)
+      DEFAULT_EMAIL: __LETSENCRYPT_EMAIL__
       NGINX_PROXY_CONTAINER: nginx-proxy
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro

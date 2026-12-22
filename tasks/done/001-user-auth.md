@@ -200,10 +200,11 @@ powershell -ExecutionPolicy Bypass -File deploy.ps1
 `todolist_todo-data` сохраняются). Пост-деплой проверки:
 
 ```bash
-curl -s -o /dev/null -w "%{http_code}" https://moonsoft.hopto.org/        # 200
-curl -s https://moonsoft.hopto.org/api/health                              # {"ok":true}
-curl -s -o /dev/null -w "%{http_code}" https://moonsoft.hopto.org/api/todos  # 401 (было 200 со списком)
-curl -s -X POST https://moonsoft.hopto.org/api/auth/register \
+# PROD_URL — из agent-config.md (локальный файл, в git не хранится)
+curl -s -o /dev/null -w "%{http_code}" "$PROD_URL/"                       # 200
+curl -s "$PROD_URL/api/health"                                             # {"ok":true}
+curl -s -o /dev/null -w "%{http_code}" "$PROD_URL/api/todos"               # 401 (было 200 со списком)
+curl -s -X POST "$PROD_URL/api/auth/register" \
   -H 'Content-Type: application/json' -d '{"username":"test","password":"test123"}'   # 201
 ```
 

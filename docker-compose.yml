@@ -1,13 +1,15 @@
+# ВНИМАНИЕ: плейсхолдеры __DOMAIN__ и __LETSENCRYPT_EMAIL__ подставляет deploy.ps1
+# из agent-config.md перед загрузкой на сервер. Локально файл не используется (без Docker).
 services:
   todolist:
     build: .
     container_name: todolist
     restart: unless-stopped
     environment:
-      VIRTUAL_HOST: moonsoft.hopto.org
+      VIRTUAL_HOST: __DOMAIN__
       VIRTUAL_PORT: "3000"
-      LETSENCRYPT_HOST: moonsoft.hopto.org
-      LETSENCRYPT_EMAIL: admin@moonsoft.hopto.org
+      LETSENCRYPT_HOST: __DOMAIN__
+      LETSENCRYPT_EMAIL: __LETSENCRYPT_EMAIL__
       PORT: "3000"
       DB_PATH: /data/todos.db
       PUBLIC_DIR: /app/public

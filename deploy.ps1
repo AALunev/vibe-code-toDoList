@@ -7,15 +7,28 @@
 
 $ErrorActionPreference = "Stop"
 
-$SSH_HOST   = "193.162.143.87"
-$SSH_PORT   = "313"
-$SSH_USER   = "root"
-$SSH_KEY    = Join-Path $env:USERPROFILE ".ssh\id_ed25519"
 $REMOTE_DIR = "/opt/todolist"
 $APP_NAME   = "todolist"
-$DOMAIN     = "moonsoft.hopto.org"
 
 $ProjectRoot = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
+
+# --- Параметры окружения из agent-config.md (формат KEY = value; файл в .gitignore) ---
+$ConfigPath = Join-Path $ProjectRoot "agent-config.md"
+if (-not (Test-Path $ConfigPath)) {
+    throw "Нет файла agent-config.md — создай его (SSH_HOST, SSH_PORT, SSH_USER, SSH_KEY, DOMAIN, LETSENCRYPT_EMAIL)"
+}
+$EnvConfig = @{}
+Get-Content $ConfigPath -Encoding UTF8 | ForEach-Object {
+    if ($_ -match '^\s*([A-Z_]+)\s*=\s*(.+?)\s*$') { $EnvConfig[$Matches[1]] = $Matches[2] }
+}
+foreach ($key in "SSH_HOST", "SSH_PORT", "SSH_USER", "SSH_KEY", "DOMAIN", "LETSENCRYPT_EMAIL") {
+    if (-not $EnvConfig.ContainsKey($key)) { throw "В agent-config.md нет параметра $key" }
+}
+$SSH_HOST = $EnvConfig["SSH_HOST"]
+$SSH_PORT = $EnvConfig["SSH_PORT"]
+$SSH_USER = $EnvConfig["SSH_USER"]
+$SSH_KEY  = $EnvConfig["SSH_KEY"] -replace '^~', $env:USERPROFILE
+$DOMAIN   = $EnvConfig["DOMAIN"]
 
 function Invoke-Remote {
     param([string]$Command)
@@ -36,13 +49,22 @@ Invoke-Remote "mkdir -p $REMOTE_DIR"
 Invoke-Remote "cd $REMOTE_DIR && rm -rf src nginx.conf index.html vite.config.js package-lock.json"
 
 $files = @(
-    "package.json", "Dockerfile", ".dockerignore", "docker-compose.yml"
+    "package.json", "Dockerfile", ".dockerignore"
 ) | ForEach-Object { Join-Path $ProjectRoot $_ }
 
 foreach ($f in $files) {
     if (-not (Test-Path $f)) { throw "Нет файла: $f" }
 }
+
+# docker-compose.yml: подставить домен/email из agent-config.md и загрузить подготовленную копию
+$staging = Join-Path $env:TEMP "todolist-deploy"
+New-Item -ItemType Directory -Force -Path $staging | Out-Null
+$compose = Get-Content (Join-Path $ProjectRoot "docker-compose.yml") -Raw -Encoding UTF8
+$compose = $compose.Replace("__DOMAIN__", $DOMAIN).Replace("__LETSENCRYPT_EMAIL__", $EnvConfig["LETSENCRYPT_EMAIL"])
+[System.IO.File]::WriteAllText((Join-Path $staging "docker-compose.yml"), $compose, (New-Object System.Text.UTF8Encoding $false))
+
 Copy-ToServer $files
+Copy-ToServer @( (Join-Path $staging "docker-compose.yml") )
 Copy-ToServer @( (Join-Path $ProjectRoot "apps") )
 Write-Host "  Исходники загружены."
 

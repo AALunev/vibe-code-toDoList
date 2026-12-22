@@ -1,4 +1,4 @@
-# AGENTS.md — Todo (moonsoft.hopto.org)
+# AGENTS.md — Todo
 
 ## Кратко о проекте
 
@@ -41,9 +41,12 @@
 
 ## Где запущен ( prod )
 
-- **URL:** https://moonsoft.hopto.org (домен hopto.org указывает на сервер `193.162.143.87`)
-- **Сервер:** Ubuntu 24.04, Docker; SSH: `ssh -i ~/.ssh/id_ed25519 -p 313 root@193.162.143.87`
-  (в проекте настроен MCP-сервер `ssh-mcp` в `.pi/mcp.json` — инструменты `ssh-mcp_*` для команд и SFTP)
+- **Параметры окружения** (домен, IP, SSH-доступ, email Let's Encrypt) — в файле
+  **`agent-config.md`** (локальный, в `.gitignore`, в репозитории не хранится). Отсюда
+  берём `PROD_URL`, `SSH_HOST/SSH_PORT/SSH_USER/SSH_KEY`, `LETSENCRYPT_EMAIL`, `DOMAIN`.
+- **Сервер:** Ubuntu 24.04, Docker; SSH-доступ — по параметрам из `agent-config.md`
+  (в проекте настроен MCP-сервер `ssh-mcp` в локальном `.pi/mcp.json` — те же параметры,
+  инструменты `ssh-mcp_*` для команд и SFTP)
 - **Схема:**
   - `/opt/nginx-proxy` — `nginxproxy/nginx-proxy` (порты 80/443) + `nginxproxy/acme-companion`
     (сертификат Let's Encrypt, автопродление). Конфиг продублирован в репозитории: `deploy/nginx-proxy/docker-compose.yml`
@@ -89,7 +92,7 @@ powershell -ExecutionPolicy Bypass -File deploy.ps1
 Скрипт: загружает `apps/` + корневые файлы (`package.json`, `Dockerfile`, `docker-compose.yml`,
 `.dockerignore`) в `/opt/todolist` → `docker compose up -d --build` → проверяет ответ сайта и
 `/api/health`. После деплоя проверь:
-`curl -s -o /dev/null -w "%{http_code}" https://moonsoft.hopto.org/` → ожидается `200`.
+`curl -s -o /dev/null -w "%{http_code}" <PROD_URL из agent-config.md>/` → ожидается `200`.
 
 ⚠️ `deploy.ps1` должен храниться в кодировке **UTF-8 с BOM** — PowerShell 5.1 читает `.ps1` без BOM
 как ANSI и ломается на кириллице. Если файл перезаписали без BOM, перекондируйте:
@@ -110,7 +113,7 @@ cd /opt/nginx-proxy && docker compose up -d   # прокси-стек
 ## Текущее состояние
 
 - **Прод развёрнут и проверен** (деплой 16.12.2026, аутентификация, коммит `ace7bea`):
-  https://moonsoft.hopto.org → 200, HTTP→HTTPS 301; регистрация/вход работают; `/api/todos` без
+  `PROD_URL` → 200, HTTP→HTTPS 301; регистрация/вход работают; `/api/todos` без
   токена → 401 (ожидаемо, публичного общего списка больше нет); UTF-8 (кириллица/中文/эмодзи)
   сверен через публичный API; том `todolist_todo-data` смонтирован в `/data`.
   Старые задачи без владельца (`user_id IS NULL`) удалены при деплое 16.12.2026 (решение: данные не важны).
@@ -139,7 +142,9 @@ cd /opt/nginx-proxy && docker compose up -d   # прокси-стек
   (+30 дней); пароли — `scrypt` (`salt:hash`), сравнение через `timingSafeEqual`.
 - **x-ui/xray (VPN) остановлен и отключён в автозагрузке** — освободил порт 443.
   Вернуть: `systemctl enable --now x-ui` на сервере (но тогда 443 снова займёт xray и сайт ляжет).
-- Email для Let's Encrypt — заглушка `admin@moonsoft.hopto.org` (`DEFAULT_EMAIL` в `/opt/nginx-proxy/docker-compose.yml`).
+- Email для Let's Encrypt — `LETSENCRYPT_EMAIL` из `agent-config.md` (`DEFAULT_EMAIL` в
+  `/opt/nginx-proxy/docker-compose.yml`; в репозитории — плейсхолдер `__LETSENCRYPT_EMAIL__`).
 - Порт 3000 на хост **не** проброшен — трафик идёт только через nginx-proxy (80/443).
-- `.pi/mcp-adapter.json` — служебный файл Pi, в git не коммитится (см. `.gitignore`).
+- В git не коммитятся (см. `.gitignore`): `.pi/mcp-adapter.json`, `.pi/mcp.json`,
+  **`agent-config.md`** (личные параметры окружения — IP/SSH/домен; агенты берут их оттуда).
 - Git: `origin` → `git@github.com:AALunev/vibe-code-toDoList.git`, ветка `main`.

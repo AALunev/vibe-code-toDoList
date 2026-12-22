@@ -2,6 +2,10 @@ node_modules/
 dist/
 *.log
 .pi/mcp-adapter.json
+.pi/mcp.json
+
+# Личные параметры окружения (IP, SSH, домен) — см. agent-config.md
+agent-config.md
 
 # Локальная SQLite (на бою база живёт в docker-томе todo-data:/data)
 apps/backend/data/
