@@ -6,7 +6,10 @@
   "scripts": {
     "dev:backend": "npm --prefix apps/backend run dev",
     "dev:frontend": "npm --prefix apps/frontend run dev",
-    "build": "npm --prefix apps/frontend run build"
+    "build": "npm --prefix apps/frontend run build",
+    "test": "npm --prefix apps/backend run test",
+    "test:unit": "npm --prefix apps/backend run test:unit",
+    "test:e2e": "npm --prefix apps/backend run test:e2e"
   },
   "license": "MIT"
 }

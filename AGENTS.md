@@ -118,6 +118,16 @@ cd /opt/nginx-proxy && docker compose up -d   # прокси-стек
 - Контейнер на бою: `todolist` (образ `todolist-todolist`), внутри — Express на 3000 (`/api` + статика).
 - Задачи из старого `localStorage` (`vue-todo:items`) в БД не мигрировались — список начался с пустого.
 
+## Тестирование
+
+- **Jest** в `apps/backend`: e2e (реальный серверный процесс + HTTP на случайном порту,
+  временная SQLite) и unit (чистая логика). Скрипты из корня: `npm test`, `npm run test:unit`,
+  `npm run test:e2e`.
+- Покрытие: аутентификация (`tests/e2e/auth.test.js`), задачи — создание/выполнение/удаление
+  (`tests/e2e/todos.test.js`), пароли/username (`tests/unit/security.test.js`).
+- **Как запускать и по какому принципу писать тесты — см. `docs/testing.md`.**
+  Новый функционал сопровождается тестами; перед сдачей прогоняется весь набор `npm test`.
+
 ## Важные нюансы
 
 - **БД** — SQLite через встроенный `node:sqlite` (`DatabaseSync`). Ничего компилировать/ставить

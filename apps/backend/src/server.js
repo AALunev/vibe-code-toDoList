@@ -4,10 +4,12 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { SCRYPT_OPTS, USERNAME_RE, hashPassword, verifyPassword } from './security.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
-const PORT = Number(process.env.PORT) || 3001
+// PORT=0 → случайный свободный порт (используется e2e-тестами); default 3001
+const PORT = process.env.PORT !== undefined ? Number(process.env.PORT) : 3001
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', 'data', 'todos.db')
 // В проде Express раздаёт собранный фронтенд из PUBLIC_DIR (см. Dockerfile)
 const PUBLIC_DIR = process.env.PUBLIC_DIR ? path.resolve(process.env.PUBLIC_DIR) : ''
@@ -45,22 +47,6 @@ db.exec(`
     db.exec('DELETE FROM todos WHERE user_id IS NULL')
     db.exec('COMMIT')
   }
-}
-
-// ---------- Пароли (scrypt из node:crypto, без нативных зависимостей) ----------
-const SCRYPT_OPTS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }
-
-function hashPassword(password) {
-  const salt = crypto.randomBytes(16)
-  const hash = crypto.scryptSync(password, salt, 64, SCRYPT_OPTS)
-  return `${salt.toString('hex')}:${hash.toString('hex')}`
-}
-
-function verifyPassword(password, stored) {
-  const [saltHex, hashHex] = String(stored).split(':')
-  if (!saltHex || !hashHex) return false
-  const candidate = crypto.scryptSync(password, Buffer.from(saltHex, 'hex'), Buffer.from(hashHex, 'hex').length, SCRYPT_OPTS)
-  return crypto.timingSafeEqual(Buffer.from(hashHex, 'hex'), candidate)
 }
 
 // ---------- Сессии (случайный токен в БД, TTL 30 дней) ----------
@@ -120,8 +106,6 @@ app.use(express.json())
 app.get('/api/health', (_req, res) => res.json({ ok: true }))
 
 // ---------- Аутентификация ----------
-const USERNAME_RE = /^[a-zA-Z0-9_.-]{3,32}$/
-
 app.post('/api/auth/register', (req, res) => {
   const username = typeof req.body?.username === 'string' ? req.body.username.trim() : ''
   const password = typeof req.body?.password === 'string' ? req.body.password : ''
@@ -225,7 +209,8 @@ if (PUBLIC_DIR && fs.existsSync(PUBLIC_DIR)) {
 
 app.use((req, res) => res.status(404).json({ error: 'not found' }))
 
-app.listen(PORT, () => {
-  console.log(`todolist backend: http://localhost:${PORT}`)
+const server = app.listen(PORT, () => {
+  // Фактический порт (важно при PORT=0 — e2e-тесты читают его из этого лога)
+  console.log(`todolist backend: http://localhost:${server.address().port}`)
   console.log(`sqlite: ${DB_PATH}${PUBLIC_DIR ? ` | frontend: ${PUBLIC_DIR}` : ''}`)
 })

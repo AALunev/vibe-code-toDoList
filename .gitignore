@@ -10,3 +10,4 @@ apps/backend/data/
 *.db-wal
 *.db-shm
 .env
+apps/backend/tests/tmp/
